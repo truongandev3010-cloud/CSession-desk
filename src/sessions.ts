@@ -11,6 +11,8 @@ export interface Session {
   version?: string;
   permissionMode?: string;
   mtime: number;
+  // The transcript stops in the middle of a turn: a tool call or a prompt that got no answer.
+  midTurn?: boolean;
 }
 
 // Claude Code re-appends titles near the end of a transcript; the first real prompt sits within ~90 KB of the start.
@@ -65,6 +67,17 @@ function promptText(o: Line): string | undefined {
   return clean;
 }
 
+// True while a turn is open, false once it ended, undefined for lines that say neither.
+function turnOpen(o: Line): boolean | undefined {
+  if (o.isSidechain || o.isMeta || o.isCompactSummary) return undefined;
+  if (o.type === 'system') return o.subtype === 'turn_duration' ? false : undefined;
+  if (o.type === 'assistant') return o.message?.stop_reason === 'tool_use';
+  if (o.type !== 'user') return undefined;
+  const c = o.message?.content;
+  const first = typeof c === 'string' ? c : Array.isArray(c) ? (c[0]?.text ?? '') : '';
+  return !first.startsWith('[Request interrupted');
+}
+
 async function read(fh: fs.FileHandle, position: number, length: number): Promise<string> {
   const buf = Buffer.alloc(length);
   const { bytesRead } = await fh.read(buf, 0, length, position);
@@ -99,9 +112,12 @@ export async function parseSession(file: string, size: number, mtime: number): P
     if (o.gitBranch) branch = o.gitBranch;
     if (o.version) version = o.version;
   }
+  // Only the end tells: a head-only answer would be a tool call from hours ago. Unknown counts as finished.
+  let midTurn = false;
+  for (const o of lines(tail || head)) midTurn = turnOpen(o) ?? midTurn;
   const title = customTitle ?? aiTitle ?? prompt?.slice(0, 80);
   if (!title) return undefined;
-  return { id: path.basename(file, '.jsonl'), file, title, cwd, branch, version, permissionMode, mtime };
+  return { id: path.basename(file, '.jsonl'), file, title, cwd, branch, version, permissionMode, mtime, midTurn };
 }
 
 const cache = new Map<string, { key: string; session?: Session }>();

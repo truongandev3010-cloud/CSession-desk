@@ -19,8 +19,15 @@ export function track(prev: Tracked[], seen: Seen[], now: number): Tracked[] {
   return [...gone, ...seen.map((s) => ({ ...s, lastSeen: now }))];
 }
 
-export const markInterrupted = (prev: Tracked[], liveIds: Set<string>): Tracked[] =>
-  prev.map((t) => (liveIds.has(t.id) ? t : { ...t, interrupted: true }));
+// `orphans` are sessions found cut off mid-turn in their transcript: they cover a run that tracked nothing,
+// such as an older version of this extension or a crash before the first sync.
+export function markInterrupted(prev: Tracked[], liveIds: Set<string>, orphans: Seen[] = [], now = 0): Tracked[] {
+  const known = new Set(prev.map((t) => t.id));
+  return [
+    ...prev.map((t) => (liveIds.has(t.id) ? t : { ...t, interrupted: true })),
+    ...orphans.filter((o) => !known.has(o.id) && !liveIds.has(o.id)).map((o) => ({ ...o, lastSeen: now, interrupted: true })),
+  ];
+}
 
 export const MODE_ARGS: Record<string, string> = {
   bypassPermissions: '--dangerously-skip-permissions',
@@ -28,8 +35,6 @@ export const MODE_ARGS: Record<string, string> = {
   acceptEdits: '--permission-mode acceptEdits',
 };
 
-// shortcut: `"` in the prompt becomes `'` so one quoting works in PowerShell, cmd and bash; `$` is not escaped.
-export function restoreArgs(id: string, mode: string | undefined, busy: boolean, prompt: string): string {
-  const text = prompt.trim().replace(/"/g, "'");
-  return [`--resume ${id}`, MODE_ARGS[mode ?? ''], busy && text ? `"${text}"` : undefined].filter(Boolean).join(' ');
-}
+// The continue prompt is not part of it: only the launcher knows which shell has to quote it.
+export const restoreArgs = (id: string, mode: string | undefined): string =>
+  [`--resume ${id}`, MODE_ARGS[mode ?? '']].filter(Boolean).join(' ');

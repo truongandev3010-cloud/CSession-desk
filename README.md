@@ -25,9 +25,11 @@ It needs the Claude Code CLI (`claude`) on the `PATH`. To update, install the ne
 - `claudeSessions.confirmSkipPermissions`: ask before a skip-permissions run (default `true`).
 - `claudeSessions.restoreOnStartup`: `ask` (default), `always` or `never`; see below.
 - `claudeSessions.continuePrompt`: sent to a restored session that was mid-task (default `continue`; empty to only reopen).
-- `claudeSessions.terminal`: `editor` (default) or `external`. `external` opens each session as a tab of a Windows
-  Terminal window (or a cmd window without it), so it keeps running when VS Code closes. Windows only. The list
-  still shows these sessions as running, but **Open** cannot bring their window forward.
+- `claudeSessions.terminal`: `editor` (default) or `external`. `external` opens each session outside VS Code, so it
+  keeps running when VS Code closes: a tab of one Windows Terminal window (or a cmd window) on Windows, Terminal.app
+  on macOS (it asks once for permission to control Terminal), and the first of gnome-terminal, konsole,
+  xfce4-terminal or xterm on Linux. The list still shows these sessions as running, but **Open** cannot bring their
+  window forward.
 - `claudeSessions.notifyOnFinish`: notify when a session waits for input (default `true`).
 
 ## Sessions stopped by a VS Code exit
@@ -37,6 +39,13 @@ were running, and whether each was in the middle of a task. On the next start it
 reopens in the permission mode it last ran in, and the unfinished ones receive the continue prompt. The list marks
 them **Interrupted** until you restore or dismiss them. A session you exit or close yourself while VS Code runs is
 not offered. With `claudeSessions.terminal` set to `external`, VS Code closing does not stop the sessions at all.
+
+A session that nothing tracked, because the window ran an older version of the extension or crashed before it
+looked, is still offered when its transcript stops in the middle of a turn (a tool call or a prompt with no answer)
+and it was written after the previous start. A session you stopped yourself mid-turn with `Ctrl+C` is offered too;
+**Dismiss** removes it.
+
+An update of the extension takes effect after **Developer: Reload Window**; until then the window runs the old one.
 
 ## Build
 

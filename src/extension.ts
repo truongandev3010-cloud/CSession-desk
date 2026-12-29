@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { openExternal } from './external';
+import { ShellKind, quote, shellKind } from './shell';
 import { Seen, Tracked, markInterrupted, restoreArgs, track } from './restore';
 import {
   Live,
@@ -43,6 +44,20 @@ function headBranch(folder: vscode.WorkspaceFolder): string | undefined {
 }
 
 const TRACKED = 'claudeSessions.tracked';
+const LAST_START = 'claudeSessions.lastStart';
+const DAY = 24 * 60 * 60 * 1000;
+
+// Sessions of the workspace cut off mid-turn since the previous start: what that run stopped without tracking.
+async function orphans(state: vscode.Memento, live: Map<string, Live>): Promise<Seen[]> {
+  const now = Date.now();
+  const since = state.get<number>(LAST_START, now - DAY);
+  await state.update(LAST_START, now);
+  const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
+  const sessions = await workspaceSessions().catch(() => []);
+  return sessions
+    .filter((s) => s.midTurn && s.mtime > since && !live.has(s.id))
+    .map((s) => ({ id: s.id, cwd: s.cwd ?? folder, busy: true }));
+}
 
 class Tracker {
   constructor(private readonly state: vscode.Memento) {}
@@ -62,8 +77,8 @@ class Tracker {
     await this.state.update(TRACKED, track(this.all, seen, Date.now()));
   }
 
-  async startup(live: Map<string, Live>): Promise<void> {
-    await this.state.update(TRACKED, markInterrupted(this.all, new Set(live.keys())));
+  async startup(live: Map<string, Live>, orphans: Seen[]): Promise<void> {
+    await this.state.update(TRACKED, markInterrupted(this.all, new Set(live.keys()), orphans, Date.now()));
   }
 
   async forget(ids: string[]): Promise<void> {
@@ -105,13 +120,14 @@ async function launch(
   cwd: string,
   name: string,
   args: string,
-  opts: { confirmed?: boolean; reuse?: boolean } = {},
+  opts: { confirmed?: boolean; reuse?: boolean; prompt?: string } = {},
 ): Promise<vscode.Terminal | typeof EXTERNAL | undefined> {
   if (!opts.confirmed && args.includes(SKIP) && !(await confirmSkip())) return undefined;
-  const cmdline = `${config().get<string>('command', 'claude')} ${args}`.trim();
+  const line = (kind: ShellKind) =>
+    [config().get<string>('command', 'claude'), args.trim(), opts.prompt && quote(opts.prompt, kind)].filter(Boolean).join(' ');
   if (config().get<string>('terminal', 'editor') === EXTERNAL) {
-    if (openExternal(cwd, name, cmdline)) return EXTERNAL;
-    vscode.window.showWarningMessage('External terminals are supported on Windows only; opened in VS Code instead.');
+    if (await openExternal(cwd, name, line)) return EXTERNAL;
+    vscode.window.showWarningMessage('No external terminal could be started; opened in VS Code instead.');
   }
   // VS Code revives a closed window's terminal tabs as idle shells; reuse that tab instead of opening a twin.
   const own = new Set(terminals.values());
@@ -125,7 +141,7 @@ async function launch(
       iconPath: new vscode.ThemeIcon('sparkle'),
     });
   terminal.show();
-  terminal.sendText(cmdline);
+  terminal.sendText(line(shellKind(vscode.env.shell)));
   return terminal;
 }
 
@@ -161,14 +177,17 @@ async function workspaceSessions(): Promise<Session[]> {
 async function restore(ids: string[]): Promise<void> {
   const byId = new Map((await workspaceSessions()).map((s) => [s.id, s]));
   const entries = tracker.all.filter((t) => ids.includes(t.id));
-  const prompt = config().get<string>('continuePrompt', 'continue');
+  const prompt = config().get<string>('continuePrompt', 'continue').trim();
   await tracker.forget(entries.filter((t) => !byId.has(t.id)).map((t) => t.id));
   const restarted: string[] = [];
   for (const t of entries) {
     const s = byId.get(t.id);
     if (!s) continue;
-    const args = restoreArgs(s.id, s.permissionMode, t.busy, prompt);
-    const terminal = await launch(s.cwd ?? t.cwd, terminalName(s), args, { confirmed: true, reuse: true });
+    const terminal = await launch(s.cwd ?? t.cwd, terminalName(s), restoreArgs(s.id, s.permissionMode), {
+      confirmed: true,
+      reuse: true,
+      prompt: t.busy && prompt ? prompt : undefined,
+    });
     if (!terminal) continue;
     if (terminal !== EXTERNAL) terminals.set(s.id, terminal);
     restarted.push(s.id);
@@ -396,13 +415,17 @@ export function activate(context: vscode.ExtensionContext): void {
   bar.command = 'workbench.view.extension.claudeSessions';
 
   // Mark what VS Code's last exit killed before any sync runs, or the grace period would drop those sessions first.
-  const started = (async () => tracker.startup(await liveSessions()))();
+  const started = (async () => {
+    const live = await liveSessions();
+    await tracker.startup(live, await orphans(context.workspaceState, live));
+  })();
   // The 30 s clock also picks up a branch checkout for the off-branch warning.
   const sync = async () => {
     await started;
     const live = await liveSessions();
     await tracker.sync(live);
     await announce(live, bar);
+    await watchProjects();
     await provider.refresh();
   };
 
@@ -414,17 +437,24 @@ export function activate(context: vscode.ExtensionContext): void {
       void sync();
     }, 1000);
   };
-  const watch = (root: string, glob: string, filter: (uri: vscode.Uri) => boolean = () => true) => {
+  const watch = (root: string, glob: string) => {
     const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(root), glob));
-    const on = (uri: vscode.Uri) => filter(uri) && refreshSoon();
-    w.onDidCreate(on);
-    w.onDidChange(on);
-    w.onDidDelete(on);
+    w.onDidCreate(refreshSoon);
+    w.onDidChange(refreshSoon);
+    w.onDidDelete(refreshSoon);
     return w;
   };
-  const ours = (uri: vscode.Uri) => {
-    const dir = path.basename(path.dirname(uri.fsPath)).toLowerCase();
-    return (vscode.workspace.workspaceFolders ?? []).some((f) => encodePath(f.uri.fsPath).toLowerCase() === dir);
+  // Only this workspace's project folders, not all of ~/.claude/projects: a recursive watch there can exhaust
+  // Linux's inotify watches. A first session in a new folder starts a process, whose marker triggers a sync.
+  let projectWatchers: vscode.Disposable[] = [];
+  let watched = '';
+  const watchProjects = async () => {
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    const dirs = (await Promise.all(folders.map((f) => findProjectDirs(projectsRoot(), f.uri.fsPath)))).flat();
+    if (dirs.join('|') === watched) return;
+    watched = dirs.join('|');
+    for (const w of projectWatchers) w.dispose();
+    projectWatchers = dirs.map((d) => watch(d, '*.jsonl'));
   };
 
   // Keeps "5m ago", the running marker and the tracked sessions current while nothing is written.
@@ -450,7 +480,6 @@ export function activate(context: vscode.ExtensionContext): void {
       await restore(ids);
       await provider.refresh();
     }),
-    watch(projectsRoot(), '*/*.jsonl', ours),
     watch(processesRoot(), '*.json'),
     vscode.window.onDidCloseTerminal((t) => {
       for (const [id, own] of terminals) if (own === t) terminals.delete(id);
@@ -459,6 +488,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidChangeWorkspaceFolders(() => provider.refresh()),
     bar,
     { dispose: () => clearInterval(clock) },
+    { dispose: () => projectWatchers.forEach((w) => w.dispose()) },
   );
 }
 

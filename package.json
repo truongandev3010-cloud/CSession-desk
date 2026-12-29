@@ -2,7 +2,7 @@
   "name": "csession-desk",
   "displayName": "CSession-desk",
   "description": "List and reopen Claude Code sessions of the open folder",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "publisher": "local",
   "license": "MIT",
   "private": true,
@@ -130,7 +130,7 @@
           "default": "editor",
           "enumDescriptions": [
             "A terminal tab in the VS Code editor area",
-            "Windows Terminal (or a cmd window) outside VS Code: the session keeps running when VS Code closes. Windows only."
+            "Outside VS Code, so the session keeps running when VS Code closes: Windows Terminal (or cmd) on Windows, Terminal.app on macOS, gnome-terminal, konsole, xfce4-terminal or xterm on Linux."
           ],
           "description": "Where sessions open."
         },

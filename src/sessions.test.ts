@@ -94,6 +94,31 @@ test('liveSessions keeps only live processes and prefers a busy one', async () =
   assert.equal(live.get('a')?.busy, true);
 });
 
+test('midTurn is set while a tool call or a prompt has no answer', async () => {
+  const done = { type: 'system', subtype: 'turn_duration' };
+  const tool = { type: 'assistant', message: { stop_reason: 'tool_use', content: [{ type: 'tool_use' }] } };
+  const end = { type: 'assistant', message: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }] } };
+  const result = { type: 'user', message: { content: [{ type: 'tool_result' }] } };
+  const esc = user([{ type: 'text', text: '[Request interrupted by user]' }]);
+  const dir = project('turns', {
+    'tool.jsonl': jsonl(user('go'), tool),
+    'result.jsonl': jsonl(user('go'), tool, result, { type: 'cost-state' }),
+    'prompt.jsonl': jsonl(user('go'), end, done, user('next')),
+    'ended.jsonl': jsonl(user('go'), tool, result, end, done, { type: 'last-prompt' }),
+    'esc.jsonl': jsonl(user('go'), tool, esc),
+  });
+  const byId = Object.fromEntries((await listSessions([dir])).map((s) => [s.id, s.midTurn]));
+  assert.deepEqual(byId, { tool: true, result: true, prompt: true, ended: false, esc: false });
+});
+
+test('midTurn ignores an open turn in the head when the tail of a large file has no turn line', async () => {
+  const tool = { type: 'assistant', message: { stop_reason: 'tool_use', content: [{ type: 'tool_use' }] } };
+  const filler = { type: 'attachment', data: 'x'.repeat(1000) };
+  const dir = project('turns-large', { 'big.jsonl': jsonl(user('go'), tool, ...Array(300).fill(filler)) });
+  const [s] = await listSessions([dir]);
+  assert.equal(s.midTurn, false);
+});
+
 test('finished lists sessions that went from busy to waiting, not the ones that exited or just appeared', () => {
   const was = new Map([['a', true], ['b', true], ['c', false], ['gone', true]]);
   const now = new Map([

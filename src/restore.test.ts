@@ -23,6 +23,18 @@ test('a session closed while VS Code runs is forgotten after the grace period', 
   );
 });
 
+test('startup also adopts untracked sessions cut off mid-turn, but not running or tracked ones', () => {
+  const c = { id: 'c', cwd: 'C:\\w', busy: true };
+  const t = markInterrupted(track([], [a], 0), new Set(['b']), [a, b, c], 7);
+  assert.deepEqual(
+    t.map((x) => [x.id, x.interrupted, x.lastSeen]),
+    [
+      ['a', true, 0],
+      ['c', true, 7],
+    ],
+  );
+});
+
 test('at startup every tracked session that is not running is interrupted, and stays until handled', () => {
   const t = markInterrupted(track([], [a, b], 0), new Set(['b']));
   assert.deepEqual(
@@ -39,12 +51,8 @@ test('at startup every tracked session that is not running is interrupted, and s
   assert.equal(track(t, [a, b], 5).find((x) => x.id === 'a')?.interrupted, undefined, 'running again clears it');
 });
 
-test('restoreArgs keeps the last permission mode and sends the prompt only to unfinished work', () => {
-  assert.equal(
-    restoreArgs('id1', 'bypassPermissions', true, 'continue'),
-    '--resume id1 --dangerously-skip-permissions "continue"',
-  );
-  assert.equal(restoreArgs('id1', 'plan', false, 'continue'), '--resume id1 --permission-mode plan');
-  assert.equal(restoreArgs('id1', 'default', true, ' say "go" '), `--resume id1 "say 'go'"`);
-  assert.equal(restoreArgs('id1', undefined, true, ''), '--resume id1');
+test('restoreArgs keeps the last permission mode', () => {
+  assert.equal(restoreArgs('id1', 'bypassPermissions'), '--resume id1 --dangerously-skip-permissions');
+  assert.equal(restoreArgs('id1', 'plan'), '--resume id1 --permission-mode plan');
+  assert.equal(restoreArgs('id1', 'default'), '--resume id1');
 });
