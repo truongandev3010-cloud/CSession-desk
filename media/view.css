@@ -13,6 +13,7 @@
   --accent-line: #7c6cff;
   --run: #4ade80;
   --warn: #f5a524;
+  --claude: #d97757;
   --skip: #e5484d;
   --danger: #f05b63;
   --radius: 12px;
@@ -624,6 +625,16 @@ input[type='checkbox']:disabled {
   color: #1a1203;
   background: var(--warn);
   border-color: var(--warn);
+}
+
+.icon-btn.claude-btn {
+  margin-left: auto;
+  color: var(--claude);
+}
+
+.icon-btn.claude-btn:hover:not(:disabled) {
+  color: var(--claude);
+  background: color-mix(in srgb, var(--claude) 16%, transparent);
 }
 
 .btn.restore-btn:hover:not(:disabled) {

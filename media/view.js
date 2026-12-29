@@ -9,6 +9,7 @@ const bulk = { resumeSkip: $('bulkSkip'), resume: $('bulkResume'), resumePlan: $
 const bulkDelete = $('bulkDelete');
 
 let groups = [];
+let claudeExt = false;
 const selected = new Set();
 let menuFor;
 let lastJson = '';
@@ -41,6 +42,7 @@ const ICONS = {
   layers: '<path d="m12 3 9 4.5-9 4.5-9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>',
   file: '<path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/>',
+  claude: '<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/>',
   restore: '<path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"/><path d="M3 3v5h5"/>',
   alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
   terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>',
@@ -169,10 +171,11 @@ function card(s) {
   const tile = el('div', 'tile', undefined, tileIcon(s));
 
   const head = el('div', 'card-head');
-  head.append(
-    el('div', 'title', s.title),
-    button('', 'icon-btn ghost more', 'more', 'More actions', (e) => openMenu(s, e.currentTarget)),
-  );
+  head.append(el('div', 'title', s.title));
+  if (claudeExt && !(s.running && s.attached)) {
+    head.append(button('', 'icon-btn ghost claude-btn', 'claude', 'Open in Claude Code for VS Code', () => send('openInPanel', { id: s.id })));
+  }
+  head.append(button('', 'icon-btn ghost more', 'more', 'More actions', (e) => openMenu(s, e.currentTarget)));
 
   const meta = el('div', 'meta');
   meta.append(
@@ -339,10 +342,11 @@ window.addEventListener('message', (e) => {
   }
   if (e.data.type !== 'state') return;
   // Busy sessions rewrite their status every second; redraw on a real change, or to age the "5m ago" labels.
-  const json = JSON.stringify(e.data.groups);
+  const json = JSON.stringify([e.data.groups, e.data.claudeExt]);
   if (json !== lastJson || Date.now() - lastRender > 25_000) {
     lastJson = json;
     groups = e.data.groups;
+    claudeExt = e.data.claudeExt;
     render();
     keepMenu();
     lastRender = Date.now();

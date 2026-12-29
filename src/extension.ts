@@ -145,6 +145,16 @@ async function launch(
   return terminal;
 }
 
+async function allowSecondCopy(s: Session): Promise<boolean> {
+  const go = 'Open anyway';
+  const pick = await vscode.window.showWarningMessage(
+    `"${s.title}" is already running elsewhere. A second copy writes to the same transcript.`,
+    { modal: true },
+    go,
+  );
+  return pick === go;
+}
+
 async function resume(s: Session, extra = '', confirmed = false): Promise<void> {
   const fork = extra.includes(FORK);
   if (!fork && (await liveSessions()).has(s.id)) {
@@ -153,13 +163,7 @@ async function resume(s: Session, extra = '', confirmed = false): Promise<void> 
       own.show();
       return;
     }
-    const go = 'Resume anyway';
-    const pick = await vscode.window.showWarningMessage(
-      `"${s.title}" is already running in another terminal. A second copy writes to the same transcript.`,
-      { modal: true },
-      go,
-    );
-    if (pick !== go) return;
+    if (!(await allowSecondCopy(s))) return;
   }
   const cwd = s.cwd ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? path.dirname(s.file);
   const name = fork ? s.title.slice(0, 30) : terminalName(s);
@@ -269,12 +273,25 @@ async function newSession(args: string, folder?: vscode.WorkspaceFolder): Promis
   if (target) await launch(target.uri.fsPath, `Claude: ${target.name}`, args);
 }
 
+const CLAUDE_EXT = 'anthropic.claude-code';
+
+// The command the Claude Code extension's own session list runs on a click; its first argument is the session id.
+async function openInPanel(s: Session): Promise<void> {
+  if (!vscode.extensions.getExtension(CLAUDE_EXT)) {
+    vscode.window.showWarningMessage('Install the Claude Code for VS Code extension (anthropic.claude-code) first.');
+    return;
+  }
+  if ((await liveSessions()).has(s.id) && !(await allowSecondCopy(s))) return;
+  await vscode.commands.executeCommand('claude-vscode.editor.open', s.id);
+}
+
 const ACTIONS: Record<string, (s: Session) => unknown> = {
   resume: (s) => resume(s),
   resumeSkip: (s) => resume(s, SKIP),
   resumePlan: (s) => resume(s, '--permission-mode plan'),
   fork: (s) => resume(s, FORK),
   resumeWith,
+  openInPanel,
   copyId: async (s) => {
     await vscode.env.clipboard.writeText(s.id);
     vscode.window.setStatusBarMessage('Claude session ID copied', 2000);
@@ -329,7 +346,7 @@ class SessionsView implements vscode.WebviewViewProvider {
       }),
     );
     this.byId = new Map(groups.flatMap((g) => g.sessions).map((s) => [s.id, s]));
-    void view.webview.postMessage({ type: 'state', groups });
+    void view.webview.postMessage({ type: 'state', groups, claudeExt: !!vscode.extensions.getExtension(CLAUDE_EXT) });
   }
 
   private async onMessage(m: { type: string; id?: string; ids?: string[]; action?: string; folder?: number }) {

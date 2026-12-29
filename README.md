@@ -4,6 +4,9 @@ Lists the Claude Code sessions of each open workspace folder (read from `~/.clau
 editor terminal tab: resume, resume with `--dangerously-skip-permissions`, resume in plan mode, fork, or any preset.
 A session counts as running while a live Claude Code process lists it in `~/.claude/sessions/<pid>.json`.
 
+With the Claude Code for VS Code extension installed, the orange ✳ on a card opens that session in its graphical
+panel instead of a terminal.
+
 The status bar counts the workspace's running sessions (`2 working · 3 waiting`). When a session finishes its turn
 and waits for input, a notification says so, unless you are looking at its terminal. A card whose session ran on
 another git branch than the workspace is on now shows its branch in amber.
