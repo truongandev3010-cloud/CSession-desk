@@ -1,4 +1,4 @@
-# Claude Session Desk
+# CSession-desk
 
 Lists the Claude Code sessions of each open workspace folder (read from `~/.claude/projects`) and reopens one in an
 editor terminal tab: resume, resume with `--dangerously-skip-permissions`, resume in plan mode, fork, or any preset.
@@ -6,11 +6,11 @@ A session counts as running while a live Claude Code process lists it in `~/.cla
 
 ## Install
 
-1. Download `claude-session-desk-<version>.vsix` from the
+1. Download `csession-desk-<version>.vsix` from the
    [latest release](https://github.com/truongandev3010-cloud/claude-session-desk/releases/latest).
 2. In VS Code, run **Extensions: Install from VSIX…** (`Ctrl+Shift+P`) and pick the file, or run
-   `code --install-extension claude-session-desk-<version>.vsix`.
-3. Open **Claude Session Desk** from the Activity Bar.
+   `code --install-extension csession-desk-<version>.vsix`.
+3. Open **CSession-desk** from the Activity Bar.
 
 It needs the Claude Code CLI (`claude`) on the `PATH`. To update, install the newer `.vsix` the same way.
 
@@ -25,8 +25,8 @@ It needs the Claude Code CLI (`claude`) on the `PATH`. To update, install the ne
 ```
 npm install
 npm test          # compile, then node --test
-npm run package   # claude-session-desk-<version>.vsix
-code --install-extension claude-session-desk-<version>.vsix
+npm run package   # csession-desk-<version>.vsix
+code --install-extension csession-desk-<version>.vsix
 ```
 
 ## Release
