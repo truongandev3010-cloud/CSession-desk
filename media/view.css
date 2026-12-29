@@ -13,6 +13,7 @@
   --accent-line: #7c6cff;
   --run: #4ade80;
   --warn: #f5a524;
+  --skip: #e5484d;
   --danger: #f05b63;
   --radius: 12px;
   color-scheme: dark;
@@ -387,9 +388,6 @@ input[type='checkbox']:disabled {
   background: var(--accent-hover);
 }
 
-.btn.muted {
-  color: var(--muted);
-}
 
 .btn.danger {
   color: #ff7a80;
@@ -585,6 +583,19 @@ input[type='checkbox']:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* Skip permissions: the usual way in, so it leads and stands out */
+
+.btn.skip-btn {
+  font-weight: 600;
+  color: #fff;
+  background: var(--skip);
+  border-color: var(--skip);
+}
+
+.btn.skip-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--skip) 85%, #fff);
 }
 
 /* Interrupted by a VS Code exit */

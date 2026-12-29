@@ -112,7 +112,7 @@ async function launch(
   return terminal;
 }
 
-async function resume(s: Session, extra = ''): Promise<void> {
+async function resume(s: Session, extra = '', confirmed = false): Promise<void> {
   const fork = extra.includes(FORK);
   if (!fork && (await liveSessions()).has(s.id)) {
     const own = terminals.get(s.id);
@@ -129,7 +129,8 @@ async function resume(s: Session, extra = ''): Promise<void> {
     if (pick !== go) return;
   }
   const cwd = s.cwd ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? path.dirname(s.file);
-  const terminal = await launch(cwd, fork ? s.title.slice(0, 30) : terminalName(s), `--resume ${s.id} ${extra}`);
+  const name = fork ? s.title.slice(0, 30) : terminalName(s);
+  const terminal = await launch(cwd, name, `--resume ${s.id} ${extra}`, { confirmed });
   if (terminal && !fork) terminals.set(s.id, terminal);
 }
 
@@ -279,7 +280,10 @@ class SessionsView implements vscode.WebviewViewProvider {
     if (m.type === 'restoreAll') return this.after(restore(tracker.interrupted().map((t) => t.id)));
     if (m.type === 'dismissInterrupted') return this.after(tracker.forget(tracker.interrupted().map((t) => t.id)));
     if (m.type === 'bulk') {
-      const run = ACTIONS[m.action ?? ''];
+      const skip = m.action === 'resumeSkip';
+      // One confirmation for the batch instead of one dialog per session.
+      if (skip && !(await confirmSkip())) return;
+      const run = skip ? (s: Session) => resume(s, SKIP, true) : ACTIONS[m.action ?? ''];
       for (const id of m.ids ?? []) {
         const s = this.byId.get(id);
         if (run && s) await run(s);

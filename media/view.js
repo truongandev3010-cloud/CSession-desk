@@ -5,11 +5,14 @@ const search = $('search');
 const all = $('all');
 const count = $('count');
 const menu = $('menu');
-const bulk = { resume: $('bulkResume'), resumePlan: $('bulkPlan'), fork: $('bulkFork') };
+const bulk = { resumeSkip: $('bulkSkip'), resume: $('bulkResume'), resumePlan: $('bulkPlan'), fork: $('bulkFork') };
 const bulkDelete = $('bulkDelete');
 
 let groups = [];
 const selected = new Set();
+let menuFor;
+let lastJson = '';
+let lastRender = 0;
 // Cached reads answer in a few ms; keep the spinner up long enough to be seen.
 const MIN_SPIN_MS = 400;
 let loadingSince = 0;
@@ -121,20 +124,35 @@ function openMenu(s, anchor) {
   if (s.running) items[3].title = 'Running sessions cannot be deleted';
   menu.replaceChildren(...items);
   menu.hidden = false;
+  menuFor = s.id;
+  placeMenu(anchor);
+  items[0].focus();
+}
+
+function placeMenu(anchor) {
   const r = anchor.getBoundingClientRect();
   menu.style.top = `${r.bottom + window.scrollY + 4}px`;
   menu.style.left = `${Math.max(8, r.right - menu.offsetWidth)}px`;
-  items[0].focus();
+}
+
+// A redraw replaces the cards; keep an open menu on its session's new button, or close it if the session is gone.
+function keepMenu() {
+  if (menu.hidden) return;
+  const anchor = list.querySelector(`[data-id="${CSS.escape(menuFor)}"] .more`);
+  if (anchor) placeMenu(anchor);
+  else closeMenu();
 }
 
 function closeMenu() {
   menu.hidden = true;
+  menuFor = undefined;
 }
 
 function card(s) {
   const sel = selected.has(s.id);
   const state = s.running ? ` running ${s.running}` : s.interrupted ? ' interrupted' : '';
   const c = el('article', `card${sel ? ' selected' : ''}${state}`);
+  c.dataset.id = s.id;
   c.title = [`ID: ${s.id}`, s.version && `Claude Code ${s.version}`, `Updated ${new Date(s.mtime).toLocaleString()}`]
     .filter(Boolean)
     .join('\n');
@@ -168,31 +186,21 @@ function card(s) {
   if (MODES[s.permissionMode]) meta.append(el('span', `mode mode-${s.permissionMode}`, MODES[s.permissionMode], 'gear'));
 
   const act = (type) => () => send(type, { id: s.id });
+  const elsewhere = s.running ? ' (running in another terminal)' : '';
+  const skip = button('Skip', 'btn skip-btn', 'skip', `Resume with --dangerously-skip-permissions${elsewhere}`, act('resumeSkip'));
+  const resume = button('Resume', 'btn solid', 'play', `claude --resume${elsewhere}`, act('resume'));
+  const plan = button('Plan', 'btn', 'calendar', 'Resume in plan mode', act('resumePlan'));
+  const fork = button('Fork', 'btn', 'fork', 'Resume as a new branch (--fork-session)', act('fork'));
   const actions = el('div', 'actions');
-  actions.append(
-    s.running && s.attached
-      ? button('Open', 'btn running-btn', 'terminal', 'Show the terminal this session runs in', act('resume'))
-      : s.interrupted
-        ? button(
-            'Restore',
-            'btn restore-btn',
-            'restore',
-            s.interrupted === 'busy'
-              ? 'Reopen in its last permission mode and send the continue prompt'
-              : 'Reopen in its last permission mode',
-            act('restore'),
-          )
-        : button(
-          'Resume',
-          `btn ${sel ? 'primary' : 'solid'}`,
-          'play',
-          s.running ? 'Running in another terminal' : 'claude --resume',
-          act('resume'),
-        ),
-    button('Skip', 'btn muted', 'skip', 'Resume with --dangerously-skip-permissions', act('resumeSkip')),
-    button('Plan', 'btn', 'calendar', 'Resume in plan mode', act('resumePlan')),
-    button('Fork', 'btn', 'fork', 'Resume as a new branch (--fork-session)', act('fork')),
-  );
+  if (s.running && s.attached) {
+    // Every resume flavour of a session running in its own terminal just shows that terminal; only Fork differs.
+    actions.append(button('Open', 'btn running-btn', 'terminal', 'Show the terminal this session runs in', act('resume')), fork);
+  } else if (s.interrupted) {
+    const hint = s.interrupted === 'busy' ? ' and send the continue prompt' : '';
+    actions.append(button('Restore', 'btn restore-btn', 'restore', `Reopen in its last permission mode${hint}`, act('restore')), skip, plan, fork);
+  } else {
+    actions.append(skip, resume, plan, fork);
+  }
 
   const body = el('div', 'body');
   body.append(head, meta, actions);
@@ -326,9 +334,15 @@ window.addEventListener('message', (e) => {
     return;
   }
   if (e.data.type !== 'state') return;
-  groups = e.data.groups;
-  closeMenu();
-  render();
+  // Busy sessions rewrite their status every second; redraw on a real change, or to age the "5m ago" labels.
+  const json = JSON.stringify(e.data.groups);
+  if (json !== lastJson || Date.now() - lastRender > 25_000) {
+    lastJson = json;
+    groups = e.data.groups;
+    render();
+    keepMenu();
+    lastRender = Date.now();
+  }
   setLoading(false);
 });
 list.replaceChildren(skeleton(), skeleton(), skeleton());
