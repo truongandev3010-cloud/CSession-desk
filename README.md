@@ -19,6 +19,16 @@ It needs the Claude Code CLI (`claude`) on the `PATH`. To update, install the ne
 - `claudeSessions.command`: the CLI to run (default `claude`).
 - `claudeSessions.presets`: extra `{ "label", "args" }` entries for **Resume with…**.
 - `claudeSessions.confirmSkipPermissions`: ask before a skip-permissions run (default `true`).
+- `claudeSessions.restoreOnStartup`: `ask` (default), `always` or `never`; see below.
+- `claudeSessions.continuePrompt`: sent to a restored session that was mid-task (default `continue`; empty to only reopen).
+
+## Sessions stopped by a VS Code exit
+
+Closing VS Code kills the Claude processes in its terminals. The extension remembers which sessions of the workspace
+were running, and whether each was in the middle of a task. On the next start it offers **Restore all**: each session
+reopens in the permission mode it last ran in, and the unfinished ones receive the continue prompt. The list marks
+them **Interrupted** until you restore or dismiss them. A session you exit or close yourself while VS Code runs is
+not offered.
 
 ## Build
 

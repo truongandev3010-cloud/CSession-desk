@@ -2,7 +2,7 @@
   "name": "csession-desk",
   "displayName": "CSession-desk",
   "description": "List and reopen Claude Code sessions of the open folder",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "publisher": "local",
   "license": "MIT",
   "private": true,
@@ -56,6 +56,11 @@
         "title": "New Session (Skip Permissions)",
         "category": "Claude Sessions",
         "icon": "$(rocket)"
+      },
+      {
+        "command": "claudeSessions.restore",
+        "title": "Restore Interrupted Sessions",
+        "category": "Claude Sessions"
       }
     ],
     "configuration": {
@@ -95,6 +100,26 @@
           "type": "boolean",
           "default": true,
           "description": "Ask before starting Claude with --dangerously-skip-permissions."
+        },
+        "claudeSessions.restoreOnStartup": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "always",
+            "never"
+          ],
+          "default": "ask",
+          "enumDescriptions": [
+            "Ask in a notification",
+            "Restore without asking",
+            "Only mark them Interrupted in the list"
+          ],
+          "description": "What to do with the sessions that were still running when VS Code closed."
+        },
+        "claudeSessions.continuePrompt": {
+          "type": "string",
+          "default": "continue",
+          "description": "Sent to a restored session that was in the middle of a task. Leave empty to only reopen it."
         }
       }
     }
@@ -108,5 +133,8 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/truongandev3010-cloud/CSession-desk.git"
-  }
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ]
 }

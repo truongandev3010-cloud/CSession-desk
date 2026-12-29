@@ -139,6 +139,7 @@ export async function deleteSession(s: Session): Promise<void> {
 export interface Live {
   pid: number;
   busy: boolean;
+  cwd?: string;
 }
 
 function alive(pid: number): boolean {
@@ -163,7 +164,7 @@ export async function liveSessions(root = processesRoot()): Promise<Map<string, 
           const m = JSON.parse(await fs.readFile(path.join(root, n), 'utf8'));
           if (typeof m.sessionId !== 'string' || typeof m.pid !== 'number' || !alive(m.pid)) return;
           const busy = m.status === 'busy';
-          if (!live.get(m.sessionId)?.busy) live.set(m.sessionId, { pid: m.pid, busy });
+          if (!live.get(m.sessionId)?.busy) live.set(m.sessionId, { pid: m.pid, busy, cwd: m.cwd });
         } catch {
           // being rewritten right now; the next refresh reads it
         }

@@ -12,6 +12,7 @@
   --accent-hover: #6a58ff;
   --accent-line: #7c6cff;
   --run: #4ade80;
+  --warn: #f5a524;
   --danger: #f05b63;
   --radius: 12px;
   color-scheme: dark;
@@ -584,6 +585,65 @@ input[type='checkbox']:disabled {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+/* Interrupted by a VS Code exit */
+
+.card.interrupted .tile {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 55%, transparent);
+}
+
+.status.stopped {
+  color: var(--warn);
+}
+
+.status.stopped::before {
+  display: none;
+}
+
+.btn.restore-btn {
+  font-weight: 600;
+  color: #1a1203;
+  background: var(--warn);
+  border-color: var(--warn);
+}
+
+.btn.restore-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--warn) 85%, #fff);
+}
+
+.banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 12px;
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  border-radius: var(--radius);
+}
+
+.banner > .ic {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+}
+
+.banner-text {
+  display: grid;
+  gap: 4px;
+  color: var(--text);
+}
+
+.banner-text span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.banner-text .actions {
+  margin-top: 6px;
 }
 
 /* Menu */

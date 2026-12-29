@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { Seen, Tracked, markInterrupted, restoreArgs, track } from './restore';
 import {
+  Live,
   Session,
   deleteSession,
   encodePath,
@@ -21,6 +23,58 @@ const config = () => vscode.workspace.getConfiguration('claudeSessions');
 // Terminals this extension opened, by session, so a click brings one back instead of starting a second copy.
 const terminals = new Map<string, vscode.Terminal>();
 
+// The id suffix keeps forks apart: their titles share the first characters.
+const terminalName = (s: Session) => `${s.title.slice(0, 28)} · ${s.id.slice(0, 4)}`;
+
+const inWorkspace = (cwd?: string) =>
+  !!cwd &&
+  (vscode.workspace.workspaceFolders ?? []).some(
+    (f) => encodePath(f.uri.fsPath).toLowerCase() === encodePath(cwd).toLowerCase(),
+  );
+
+const TRACKED = 'claudeSessions.tracked';
+
+class Tracker {
+  constructor(private readonly state: vscode.Memento) {}
+
+  get all(): Tracked[] {
+    return this.state.get<Tracked[]>(TRACKED, []);
+  }
+
+  interrupted(): Tracked[] {
+    return this.all.filter((t) => t.interrupted);
+  }
+
+  async sync(live: Map<string, Live>): Promise<void> {
+    const seen: Seen[] = [...live]
+      .filter(([, l]) => inWorkspace(l.cwd))
+      .map(([id, l]) => ({ id, cwd: l.cwd as string, busy: l.busy }));
+    await this.state.update(TRACKED, track(this.all, seen, Date.now()));
+  }
+
+  async startup(live: Map<string, Live>): Promise<void> {
+    await this.state.update(TRACKED, markInterrupted(this.all, new Set(live.keys())));
+  }
+
+  async forget(ids: string[]): Promise<void> {
+    await this.state.update(
+      TRACKED,
+      this.all.filter((t) => !ids.includes(t.id)),
+    );
+  }
+
+  // A restored session that fails to start is forgotten after the grace period instead of being offered forever.
+  async restarted(ids: string[]): Promise<void> {
+    const now = Date.now();
+    await this.state.update(
+      TRACKED,
+      this.all.map((t) => (ids.includes(t.id) ? { ...t, interrupted: false, lastSeen: now } : t)),
+    );
+  }
+}
+
+let tracker: Tracker;
+
 async function confirmSkip(): Promise<boolean> {
   if (!config().get<boolean>('confirmSkipPermissions', true)) return true;
   const run = 'Run';
@@ -35,14 +89,24 @@ async function confirmSkip(): Promise<boolean> {
   return pick === run || pick === always;
 }
 
-async function launch(cwd: string, name: string, args: string): Promise<vscode.Terminal | undefined> {
-  if (args.includes(SKIP) && !(await confirmSkip())) return undefined;
-  const terminal = vscode.window.createTerminal({
-    name,
-    cwd,
-    location: vscode.TerminalLocation.Editor,
-    iconPath: new vscode.ThemeIcon('sparkle'),
-  });
+async function launch(
+  cwd: string,
+  name: string,
+  args: string,
+  opts: { confirmed?: boolean; reuse?: boolean } = {},
+): Promise<vscode.Terminal | undefined> {
+  if (!opts.confirmed && args.includes(SKIP) && !(await confirmSkip())) return undefined;
+  // VS Code revives a closed window's terminal tabs as idle shells; reuse that tab instead of opening a twin.
+  const own = new Set(terminals.values());
+  const revived = opts.reuse ? vscode.window.terminals.find((t) => t.name === name && !own.has(t)) : undefined;
+  const terminal =
+    revived ??
+    vscode.window.createTerminal({
+      name,
+      cwd,
+      location: vscode.TerminalLocation.Editor,
+      iconPath: new vscode.ThemeIcon('sparkle'),
+    });
   terminal.show();
   terminal.sendText(`${config().get<string>('command', 'claude')} ${args}`.trim());
   return terminal;
@@ -65,8 +129,52 @@ async function resume(s: Session, extra = ''): Promise<void> {
     if (pick !== go) return;
   }
   const cwd = s.cwd ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? path.dirname(s.file);
-  const terminal = await launch(cwd, s.title.slice(0, 30), `--resume ${s.id} ${extra}`);
+  const terminal = await launch(cwd, fork ? s.title.slice(0, 30) : terminalName(s), `--resume ${s.id} ${extra}`);
   if (terminal && !fork) terminals.set(s.id, terminal);
+}
+
+async function workspaceSessions(): Promise<Session[]> {
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  const dirs = await Promise.all(folders.map((f) => findProjectDirs(projectsRoot(), f.uri.fsPath)));
+  return listSessions(dirs.flat());
+}
+
+// Reopens sessions in the permission mode they last ran in, and sends the continue prompt to those that were mid-task.
+async function restore(ids: string[]): Promise<void> {
+  const byId = new Map((await workspaceSessions()).map((s) => [s.id, s]));
+  const entries = tracker.all.filter((t) => ids.includes(t.id));
+  const prompt = config().get<string>('continuePrompt', 'continue');
+  await tracker.forget(entries.filter((t) => !byId.has(t.id)).map((t) => t.id));
+  const restarted: string[] = [];
+  for (const t of entries) {
+    const s = byId.get(t.id);
+    if (!s) continue;
+    const args = restoreArgs(s.id, s.permissionMode, t.busy, prompt);
+    const terminal = await launch(s.cwd ?? t.cwd, terminalName(s), args, { confirmed: true, reuse: true });
+    if (!terminal) continue;
+    terminals.set(s.id, terminal);
+    restarted.push(s.id);
+  }
+  await tracker.restarted(restarted);
+}
+
+async function offerRestore(): Promise<void> {
+  const list = tracker.interrupted();
+  const mode = config().get<string>('restoreOnStartup', 'ask');
+  if (!list.length || mode === 'never') return;
+  const ids = list.map((t) => t.id);
+  if (mode === 'always') return restore(ids);
+  const unfinished = list.filter((t) => t.busy).length;
+  const restoreAll = 'Restore all';
+  const dismiss = 'Dismiss';
+  const pick = await vscode.window.showInformationMessage(
+    `${list.length} Claude session(s) stopped when VS Code closed${unfinished ? `, ${unfinished} in the middle of a task` : ''}. ` +
+      'Restore reopens each in its last permission mode and sends the continue prompt to unfinished ones.',
+    restoreAll,
+    dismiss,
+  );
+  if (pick === restoreAll) await restore(ids);
+  else if (pick === dismiss) await tracker.forget(ids);
 }
 
 async function resumeWith(s: Session): Promise<void> {
@@ -127,7 +235,7 @@ class SessionsView implements vscode.WebviewViewProvider {
   }
 
   async refresh(): Promise<void> {
-    if (!this.view?.visible) return;
+    if (!this.view?.visible || !tracker) return;
     try {
       await this.load(this.view);
     } catch (e) {
@@ -138,15 +246,21 @@ class SessionsView implements vscode.WebviewViewProvider {
   private async load(view: vscode.WebviewView): Promise<void> {
     const folders = vscode.workspace.workspaceFolders ?? [];
     const live = await liveSessions();
+    const interrupted = new Map(tracker.interrupted().map((t) => [t.id, t.busy ? 'busy' : 'idle']));
+    const rank = (s: { running?: string; interrupted?: string }) => (s.running ? 2 : s.interrupted ? 1 : 0);
     const groups = await Promise.all(
       folders.map(async (f) => {
         const sessions = (await listSessions(await findProjectDirs(projectsRoot(), f.uri.fsPath)))
-          .map((s) => ({
-            ...s,
-            running: live.has(s.id) ? (live.get(s.id)?.busy ? 'busy' : 'idle') : undefined,
-            attached: terminals.has(s.id),
-          }))
-          .sort((a, b) => Number(!!b.running) - Number(!!a.running));
+          .map((s) => {
+            const running = live.has(s.id) ? (live.get(s.id)?.busy ? 'busy' : 'idle') : undefined;
+            return {
+              ...s,
+              running,
+              interrupted: running ? undefined : interrupted.get(s.id),
+              attached: !!running && adopt(s),
+            };
+          })
+          .sort((a, b) => rank(b) - rank(a));
         return { name: f.name, index: f.index, sessions };
       }),
     );
@@ -161,6 +275,9 @@ class SessionsView implements vscode.WebviewViewProvider {
       return pickNew(m.folder === undefined ? undefined : vscode.workspace.workspaceFolders?.[m.folder]);
     }
     if (m.type === 'delete') return this.deleteMany(m.ids ?? []);
+    if (m.type === 'restore' && m.id) return this.after(restore([m.id]));
+    if (m.type === 'restoreAll') return this.after(restore(tracker.interrupted().map((t) => t.id)));
+    if (m.type === 'dismissInterrupted') return this.after(tracker.forget(tracker.interrupted().map((t) => t.id)));
     if (m.type === 'bulk') {
       const run = ACTIONS[m.action ?? ''];
       for (const id of m.ids ?? []) {
@@ -193,6 +310,12 @@ class SessionsView implements vscode.WebviewViewProvider {
     );
     if (pick !== del) return;
     await Promise.all(targets.map(deleteSession));
+    await tracker.forget(targets.map((s) => s.id));
+    await this.refresh();
+  }
+
+  private async after(work: Promise<void>): Promise<void> {
+    await work;
     await this.refresh();
   }
 
@@ -207,15 +330,32 @@ class SessionsView implements vscode.WebviewViewProvider {
   }
 }
 
+// After a window reload the terminals survive but this map does not; find them again by name.
+function adopt(s: Session): boolean {
+  if (terminals.has(s.id)) return true;
+  const found = vscode.window.terminals.find((t) => t.name === terminalName(s));
+  if (found) terminals.set(s.id, found);
+  return !!found;
+}
+
 export function activate(context: vscode.ExtensionContext): void {
   const provider = new SessionsView(vscode.Uri.joinPath(context.extensionUri, 'media'));
+  tracker = new Tracker(context.workspaceState);
+
+  // Mark what VS Code's last exit killed before any sync runs, or the grace period would drop those sessions first.
+  const started = (async () => tracker.startup(await liveSessions()))();
+  const sync = async () => {
+    await started;
+    await tracker.sync(await liveSessions());
+    await provider.refresh();
+  };
 
   // Throttle, not debounce: a running session writes many times a second and would postpone a debounce forever.
   let pending: NodeJS.Timeout | undefined;
   const refreshSoon = () => {
     pending ??= setTimeout(() => {
       pending = undefined;
-      void provider.refresh();
+      void sync();
     }, 1000);
   };
   const watch = (root: string, glob: string, filter: (uri: vscode.Uri) => boolean = () => true) => {
@@ -231,14 +371,29 @@ export function activate(context: vscode.ExtensionContext): void {
     return (vscode.workspace.workspaceFolders ?? []).some((f) => encodePath(f.uri.fsPath).toLowerCase() === dir);
   };
 
-  // Keeps "5m ago" and the running marker current while nothing is written.
-  const clock = setInterval(() => void provider.refresh(), 30_000);
+  // Keeps "5m ago", the running marker and the tracked sessions current while nothing is written.
+  const clock = setInterval(() => void sync(), 30_000);
+
+  void started.then(async () => {
+    await provider.refresh();
+    await offerRestore();
+    await provider.refresh();
+  });
 
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('claudeSessions.list', provider),
     vscode.commands.registerCommand('claudeSessions.refresh', () => provider.refresh()),
     vscode.commands.registerCommand('claudeSessions.new', () => pickNew()),
     vscode.commands.registerCommand('claudeSessions.newSkip', () => newSession(SKIP)),
+    vscode.commands.registerCommand('claudeSessions.restore', async () => {
+      const ids = tracker.interrupted().map((t) => t.id);
+      if (!ids.length) {
+        vscode.window.showInformationMessage('No interrupted Claude session to restore.');
+        return;
+      }
+      await restore(ids);
+      await provider.refresh();
+    }),
     watch(projectsRoot(), '*/*.jsonl', ours),
     watch(processesRoot(), '*.json'),
     vscode.window.onDidCloseTerminal((t) => {

@@ -38,6 +38,8 @@ const ICONS = {
   layers: '<path d="m12 3 9 4.5-9 4.5-9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>',
   file: '<path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/>',
+  restore: '<path d="M3 12a9 9 0 1 0 2.64-6.36L3 8"/><path d="M3 3v5h5"/>',
+  alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
   terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>',
   sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
 };
@@ -131,7 +133,8 @@ function closeMenu() {
 
 function card(s) {
   const sel = selected.has(s.id);
-  const c = el('article', `card${sel ? ' selected' : ''}${s.running ? ` running ${s.running}` : ''}`);
+  const state = s.running ? ` running ${s.running}` : s.interrupted ? ' interrupted' : '';
+  const c = el('article', `card${sel ? ' selected' : ''}${state}`);
   c.title = [`ID: ${s.id}`, s.version && `Claude Code ${s.version}`, `Updated ${new Date(s.mtime).toLocaleString()}`]
     .filter(Boolean)
     .join('\n');
@@ -157,7 +160,9 @@ function card(s) {
   meta.append(
     s.running
       ? el('span', 'status', s.running === 'busy' ? 'Working' : 'Waiting for input')
-      : el('span', 'time', ago(s.mtime), 'clock'),
+      : s.interrupted
+        ? el('span', 'status stopped', s.interrupted === 'busy' ? 'Interrupted mid-task' : 'Interrupted', 'alert')
+        : el('span', 'time', ago(s.mtime), 'clock'),
   );
   if (s.branch) meta.append(el('span', 'chip', s.branch, 'branch'));
   if (MODES[s.permissionMode]) meta.append(el('span', `mode mode-${s.permissionMode}`, MODES[s.permissionMode], 'gear'));
@@ -167,7 +172,17 @@ function card(s) {
   actions.append(
     s.running && s.attached
       ? button('Open', 'btn running-btn', 'terminal', 'Show the terminal this session runs in', act('resume'))
-      : button(
+      : s.interrupted
+        ? button(
+            'Restore',
+            'btn restore-btn',
+            'restore',
+            s.interrupted === 'busy'
+              ? 'Reopen in its last permission mode and send the continue prompt'
+              : 'Reopen in its last permission mode',
+            act('restore'),
+          )
+        : button(
           'Resume',
           `btn ${sel ? 'primary' : 'solid'}`,
           'play',
@@ -185,6 +200,24 @@ function card(s) {
   return c;
 }
 
+function banner(stopped) {
+  const unfinished = stopped.filter((s) => s.interrupted === 'busy').length;
+  const b = el('div', 'banner', undefined, 'alert');
+  const text = el('div', 'banner-text');
+  text.append(
+    el('strong', '', `${stopped.length} session${stopped.length > 1 ? 's' : ''} stopped when VS Code closed`),
+    el('span', '', unfinished ? `${unfinished} in the middle of a task` : 'None was in the middle of a task'),
+  );
+  const row = el('div', 'actions');
+  row.append(
+    button('Restore all', 'btn restore-btn', 'restore', 'Reopen each and continue unfinished work', () => send('restoreAll')),
+    button('Dismiss', 'btn', undefined, 'Forget them', () => send('dismissInterrupted')),
+  );
+  text.append(row);
+  b.append(text);
+  return b;
+}
+
 function empty(filtered, folder) {
   const e = el('div', 'empty');
   e.append(el('p', '', filtered ? 'No session matches the filter.' : 'No Claude session for this folder yet.'));
@@ -198,6 +231,8 @@ function render() {
 
   const filtered = !!search.value.trim();
   list.replaceChildren();
+  const stopped = groups.flatMap((g) => g.sessions).filter((s) => s.interrupted);
+  if (stopped.length) list.append(banner(stopped));
   for (const g of shown()) {
     if (groups.length > 1) {
       const h = el('h2', 'group', g.name);
