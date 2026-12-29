@@ -10,6 +10,9 @@ const bulkDelete = $('bulkDelete');
 
 let groups = [];
 const selected = new Set();
+// Cached reads answer in a few ms; keep the spinner up long enough to be seen.
+const MIN_SPIN_MS = 400;
+let loadingSince = 0;
 search.value = vscode.getState()?.filter ?? '';
 
 const ICONS = {
@@ -214,6 +217,31 @@ function render() {
   for (const b of [...Object.values(bulk), bulkDelete]) b.disabled = !n;
 }
 
+let stopTimer;
+function setLoading(on) {
+  clearTimeout(stopTimer);
+  const apply = (value) => {
+    $('progress').hidden = !value;
+    $('refresh').classList.toggle('spinning', value);
+    $('refresh').disabled = value;
+  };
+  if (on) {
+    loadingSince = Date.now();
+    apply(true);
+  } else {
+    stopTimer = setTimeout(() => apply(false), Math.max(0, MIN_SPIN_MS - (Date.now() - loadingSince)));
+  }
+}
+
+function skeleton() {
+  const c = el('div', 'card skeleton');
+  c.setAttribute('aria-hidden', 'true');
+  const body = el('div', 'body');
+  body.append(el('div', 'bone title-bone'), el('div', 'bone meta-bone'), el('div', 'bone actions-bone'));
+  c.append(el('div', 'bone check-bone'), el('div', 'bone tile-bone'), body);
+  return c;
+}
+
 function decorate() {
   for (const e of document.querySelectorAll('[data-icon]')) e.prepend(icon(e.dataset.icon));
   bulkDelete.append(icon('trash'));
@@ -223,7 +251,10 @@ function decorate() {
 decorate();
 $('new').addEventListener('click', () => send('new'));
 $('settings').addEventListener('click', () => send('settings'));
-$('refresh').addEventListener('click', () => send('refresh'));
+$('refresh').addEventListener('click', () => {
+  setLoading(true);
+  send('refresh');
+});
 all.addEventListener('change', () => {
   for (const s of visible()) {
     if (all.checked) selected.add(s.id);
@@ -254,9 +285,17 @@ window.addEventListener('keydown', (e) => {
   }
 });
 window.addEventListener('message', (e) => {
+  if (e.data.type === 'error') {
+    setLoading(false);
+    if (!groups.length) list.replaceChildren(el('div', 'empty error', `Could not read the sessions: ${e.data.message}`));
+    return;
+  }
   if (e.data.type !== 'state') return;
   groups = e.data.groups;
   closeMenu();
   render();
+  setLoading(false);
 });
+list.replaceChildren(skeleton(), skeleton(), skeleton());
+setLoading(true);
 send('ready');

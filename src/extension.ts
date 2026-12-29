@@ -128,6 +128,14 @@ class SessionsView implements vscode.WebviewViewProvider {
 
   async refresh(): Promise<void> {
     if (!this.view?.visible) return;
+    try {
+      await this.load(this.view);
+    } catch (e) {
+      void this.view.webview.postMessage({ type: 'error', message: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  private async load(view: vscode.WebviewView): Promise<void> {
     const folders = vscode.workspace.workspaceFolders ?? [];
     const live = await liveSessions();
     const groups = await Promise.all(
@@ -143,7 +151,7 @@ class SessionsView implements vscode.WebviewViewProvider {
       }),
     );
     this.byId = new Map(groups.flatMap((g) => g.sessions).map((s) => [s.id, s]));
-    void this.view.webview.postMessage({ type: 'state', groups });
+    void view.webview.postMessage({ type: 'state', groups });
   }
 
   private async onMessage(m: { type: string; id?: string; ids?: string[]; action?: string; folder?: number }) {
