@@ -7,7 +7,7 @@ A session counts as running while a live Claude Code process lists it in `~/.cla
 ## Install
 
 1. Download `csession-desk-<version>.vsix` from the
-   [latest release](https://github.com/truongandev3010-cloud/claude-session-desk/releases/latest).
+   [latest release](https://github.com/truongandev3010-cloud/CSession-desk/releases/latest).
 2. In VS Code, run **Extensions: Install from VSIX…** (`Ctrl+Shift+P`) and pick the file, or run
    `code --install-extension csession-desk-<version>.vsix`.
 3. Open **CSession-desk** from the Activity Bar.
