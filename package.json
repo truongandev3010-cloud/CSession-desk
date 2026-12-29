@@ -4,7 +4,7 @@
   "description": "List and reopen Claude Code sessions of the open folder",
   "version": "0.4.0",
   "publisher": "local",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "private": true,
   "engines": {
     "vscode": "^1.90.0"
@@ -17,7 +17,7 @@
     "compile": "tsc -p .",
     "watch": "tsc -w -p .",
     "test": "tsc -p . && node --test \"out/*.test.js\"",
-    "package": "tsc -p . && vsce package --skip-license"
+    "package": "tsc -p . && vsce package"
   },
   "contributes": {
     "viewsContainers": {
