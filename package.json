@@ -1,0 +1,112 @@
+{
+  "name": "claude-session-desk",
+  "displayName": "Claude Session Desk",
+  "description": "List and reopen Claude Code sessions of the open folder",
+  "version": "0.4.0",
+  "publisher": "local",
+  "license": "UNLICENSED",
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./out/extension.js",
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -w -p .",
+    "test": "tsc -p . && node --test \"out/*.test.js\"",
+    "package": "tsc -p . && vsce package --skip-license"
+  },
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "claudeSessions",
+          "title": "Claude Session Desk",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "claudeSessions": [
+        {
+          "type": "webview",
+          "id": "claudeSessions.list",
+          "name": "Sessions"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "claudeSessions.refresh",
+        "title": "Refresh",
+        "category": "Claude Sessions",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "claudeSessions.new",
+        "title": "New Session",
+        "category": "Claude Sessions",
+        "icon": "$(add)"
+      },
+      {
+        "command": "claudeSessions.newSkip",
+        "title": "New Session (Skip Permissions)",
+        "category": "Claude Sessions",
+        "icon": "$(rocket)"
+      }
+    ],
+    "configuration": {
+      "title": "Claude Sessions",
+      "properties": {
+        "claudeSessions.command": {
+          "type": "string",
+          "default": "claude",
+          "description": "The Claude Code CLI to run."
+        },
+        "claudeSessions.presets": {
+          "type": "array",
+          "default": [
+            {
+              "label": "Fork, skip permissions",
+              "args": "--fork-session --dangerously-skip-permissions"
+            }
+          ],
+          "items": {
+            "type": "object",
+            "required": [
+              "label",
+              "args"
+            ],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "args": {
+                "type": "string"
+              }
+            }
+          },
+          "description": "Extra argument sets for Resume with…"
+        },
+        "claudeSessions.confirmSkipPermissions": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ask before starting Claude with --dangerously-skip-permissions."
+        }
+      }
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/vscode": "~1.90.0",
+    "@vscode/vsce": "^4.1.1",
+    "typescript": "^7.1.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/truongandev3010-cloud/claude-session-desk.git"
+  }
+}

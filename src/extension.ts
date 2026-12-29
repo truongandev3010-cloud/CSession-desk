@@ -1,0 +1,245 @@
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import * as path from 'node:path';
+import * as vscode from 'vscode';
+import {
+  Session,
+  deleteSession,
+  encodePath,
+  findProjectDirs,
+  listSessions,
+  liveSessions,
+  processesRoot,
+  projectsRoot,
+} from './sessions';
+
+const SKIP = '--dangerously-skip-permissions';
+const FORK = '--fork-session';
+
+const config = () => vscode.workspace.getConfiguration('claudeSessions');
+
+// Terminals this extension opened, by session, so a click brings one back instead of starting a second copy.
+const terminals = new Map<string, vscode.Terminal>();
+
+async function confirmSkip(): Promise<boolean> {
+  if (!config().get<boolean>('confirmSkipPermissions', true)) return true;
+  const run = 'Run';
+  const always = "Run, don't ask again";
+  const pick = await vscode.window.showWarningMessage(
+    `Start Claude with ${SKIP}? It will run every tool without asking.`,
+    { modal: true },
+    run,
+    always,
+  );
+  if (pick === always) await config().update('confirmSkipPermissions', false, vscode.ConfigurationTarget.Global);
+  return pick === run || pick === always;
+}
+
+async function launch(cwd: string, name: string, args: string): Promise<vscode.Terminal | undefined> {
+  if (args.includes(SKIP) && !(await confirmSkip())) return undefined;
+  const terminal = vscode.window.createTerminal({
+    name,
+    cwd,
+    location: vscode.TerminalLocation.Editor,
+    iconPath: new vscode.ThemeIcon('sparkle'),
+  });
+  terminal.show();
+  terminal.sendText(`${config().get<string>('command', 'claude')} ${args}`.trim());
+  return terminal;
+}
+
+async function resume(s: Session, extra = ''): Promise<void> {
+  const fork = extra.includes(FORK);
+  if (!fork && (await liveSessions()).has(s.id)) {
+    const own = terminals.get(s.id);
+    if (own) {
+      own.show();
+      return;
+    }
+    const go = 'Resume anyway';
+    const pick = await vscode.window.showWarningMessage(
+      `"${s.title}" is already running in another terminal. A second copy writes to the same transcript.`,
+      { modal: true },
+      go,
+    );
+    if (pick !== go) return;
+  }
+  const cwd = s.cwd ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? path.dirname(s.file);
+  const terminal = await launch(cwd, s.title.slice(0, 30), `--resume ${s.id} ${extra}`);
+  if (terminal && !fork) terminals.set(s.id, terminal);
+}
+
+async function resumeWith(s: Session): Promise<void> {
+  const presets = config().get<{ label: string; args: string }[]>('presets', []);
+  if (!presets.length) {
+    await vscode.commands.executeCommand('workbench.action.openSettings', 'claudeSessions.presets');
+    return;
+  }
+  const pick = await vscode.window.showQuickPick(
+    presets.map((p) => ({ label: p.label, description: p.args, args: p.args })),
+    { placeHolder: 'Resume with…' },
+  );
+  if (pick) await resume(s, pick.args);
+}
+
+const NEW_MODES = [
+  { label: '$(add) New session', args: '' },
+  { label: '$(zap) New session, skip permissions', args: SKIP },
+  { label: '$(checklist) New session in plan mode', args: '--permission-mode plan' },
+];
+
+async function pickNew(folder?: vscode.WorkspaceFolder): Promise<void> {
+  const pick = await vscode.window.showQuickPick(NEW_MODES, { placeHolder: 'Start Claude' });
+  if (pick) await newSession(pick.args, folder);
+}
+
+async function newSession(args: string, folder?: vscode.WorkspaceFolder): Promise<void> {
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  const target = folder ?? (folders.length > 1 ? await vscode.window.showWorkspaceFolderPick() : folders[0]);
+  if (target) await launch(target.uri.fsPath, `Claude: ${target.name}`, args);
+}
+
+const ACTIONS: Record<string, (s: Session) => unknown> = {
+  resume: (s) => resume(s),
+  resumeSkip: (s) => resume(s, SKIP),
+  resumePlan: (s) => resume(s, '--permission-mode plan'),
+  fork: (s) => resume(s, FORK),
+  resumeWith,
+  copyId: async (s) => {
+    await vscode.env.clipboard.writeText(s.id);
+    vscode.window.setStatusBarMessage('Claude session ID copied', 2000);
+  },
+  openTranscript: (s) => vscode.window.showTextDocument(vscode.Uri.file(s.file)),
+};
+
+class SessionsView implements vscode.WebviewViewProvider {
+  private view?: vscode.WebviewView;
+  private byId = new Map<string, Session>();
+
+  constructor(private readonly media: vscode.Uri) {}
+
+  resolveWebviewView(view: vscode.WebviewView): void {
+    this.view = view;
+    view.webview.options = { enableScripts: true, localResourceRoots: [this.media] };
+    view.webview.html = this.html(view.webview);
+    view.webview.onDidReceiveMessage((m) => this.onMessage(m));
+    view.onDidChangeVisibility(() => this.refresh());
+  }
+
+  async refresh(): Promise<void> {
+    if (!this.view?.visible) return;
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    const live = await liveSessions();
+    const groups = await Promise.all(
+      folders.map(async (f) => {
+        const sessions = (await listSessions(await findProjectDirs(projectsRoot(), f.uri.fsPath)))
+          .map((s) => ({
+            ...s,
+            running: live.has(s.id) ? (live.get(s.id)?.busy ? 'busy' : 'idle') : undefined,
+            attached: terminals.has(s.id),
+          }))
+          .sort((a, b) => Number(!!b.running) - Number(!!a.running));
+        return { name: f.name, index: f.index, sessions };
+      }),
+    );
+    this.byId = new Map(groups.flatMap((g) => g.sessions).map((s) => [s.id, s]));
+    void this.view.webview.postMessage({ type: 'state', groups });
+  }
+
+  private async onMessage(m: { type: string; id?: string; ids?: string[]; action?: string; folder?: number }) {
+    if (m.type === 'ready' || m.type === 'refresh') return this.refresh();
+    if (m.type === 'settings') return vscode.commands.executeCommand('workbench.action.openSettings', 'claudeSessions');
+    if (m.type === 'new') {
+      return pickNew(m.folder === undefined ? undefined : vscode.workspace.workspaceFolders?.[m.folder]);
+    }
+    if (m.type === 'delete') return this.deleteMany(m.ids ?? []);
+    if (m.type === 'bulk') {
+      const run = ACTIONS[m.action ?? ''];
+      for (const id of m.ids ?? []) {
+        const s = this.byId.get(id);
+        if (run && s) await run(s);
+      }
+      return;
+    }
+    const s = m.id ? this.byId.get(m.id) : undefined;
+    if (s) await ACTIONS[m.type]?.(s);
+  }
+
+  private async deleteMany(ids: string[]): Promise<void> {
+    const picked = ids.map((id) => this.byId.get(id)).filter((s): s is Session => !!s);
+    const live = await liveSessions();
+    const targets = picked.filter((s) => !live.has(s.id));
+    if (!targets.length) {
+      if (picked.length) await vscode.window.showWarningMessage('Running sessions cannot be deleted. Close them first.');
+      return;
+    }
+    const kept = picked.length - targets.length;
+    const del = 'Delete';
+    const pick = await vscode.window.showWarningMessage(
+      targets.length === 1 ? `Delete "${targets[0].title}"?` : `Delete ${targets.length} sessions?`,
+      {
+        modal: true,
+        detail: `Their transcripts and tool results are removed for good.${kept ? ` ${kept} running session(s) are kept.` : ''}`,
+      },
+      del,
+    );
+    if (pick !== del) return;
+    await Promise.all(targets.map(deleteSession));
+    await this.refresh();
+  }
+
+  private html(webview: vscode.Webview): string {
+    const nonce = randomUUID().replace(/-/g, '');
+    const uri = (file: string) => webview.asWebviewUri(vscode.Uri.joinPath(this.media, file)).toString();
+    return readFileSync(path.join(this.media.fsPath, 'view.html'), 'utf8')
+      .replace(/\{\{csp\}\}/g, webview.cspSource)
+      .replace(/\{\{nonce\}\}/g, nonce)
+      .replace('{{css}}', uri('view.css'))
+      .replace('{{js}}', uri('view.js'));
+  }
+}
+
+export function activate(context: vscode.ExtensionContext): void {
+  const provider = new SessionsView(vscode.Uri.joinPath(context.extensionUri, 'media'));
+
+  // Throttle, not debounce: a running session writes many times a second and would postpone a debounce forever.
+  let pending: NodeJS.Timeout | undefined;
+  const refreshSoon = () => {
+    pending ??= setTimeout(() => {
+      pending = undefined;
+      void provider.refresh();
+    }, 1000);
+  };
+  const watch = (root: string, glob: string, filter: (uri: vscode.Uri) => boolean = () => true) => {
+    const w = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(root), glob));
+    const on = (uri: vscode.Uri) => filter(uri) && refreshSoon();
+    w.onDidCreate(on);
+    w.onDidChange(on);
+    w.onDidDelete(on);
+    return w;
+  };
+  const ours = (uri: vscode.Uri) => {
+    const dir = path.basename(path.dirname(uri.fsPath)).toLowerCase();
+    return (vscode.workspace.workspaceFolders ?? []).some((f) => encodePath(f.uri.fsPath).toLowerCase() === dir);
+  };
+
+  // Keeps "5m ago" and the running marker current while nothing is written.
+  const clock = setInterval(() => void provider.refresh(), 30_000);
+
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider('claudeSessions.list', provider),
+    vscode.commands.registerCommand('claudeSessions.refresh', () => provider.refresh()),
+    vscode.commands.registerCommand('claudeSessions.new', () => pickNew()),
+    vscode.commands.registerCommand('claudeSessions.newSkip', () => newSession(SKIP)),
+    watch(projectsRoot(), '*/*.jsonl', ours),
+    watch(processesRoot(), '*.json'),
+    vscode.window.onDidCloseTerminal((t) => {
+      for (const [id, own] of terminals) if (own === t) terminals.delete(id);
+      refreshSoon();
+    }),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => provider.refresh()),
+    { dispose: () => clearInterval(clock) },
+  );
+}
+
+export function deactivate(): void {}

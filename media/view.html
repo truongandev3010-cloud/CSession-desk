@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{csp}}; script-src 'nonce-{{nonce}}';">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="{{css}}">
+</head>
+<body>
+<header class="head">
+  <div class="brand">
+    <span class="logo" data-icon="logo"></span>
+    <div>
+      <h1>Claude Sessions</h1>
+      <p>Manage, resume, and branch Claude coding sessions</p>
+    </div>
+  </div>
+  <div class="head-actions">
+    <button id="new" class="icon-btn" title="New session" aria-label="New session" data-icon="plus"></button>
+    <button id="settings" class="icon-btn" title="Settings" aria-label="Settings" data-icon="gear"></button>
+    <button id="refresh" class="icon-btn" title="Refresh" aria-label="Refresh" data-icon="refresh"></button>
+  </div>
+</header>
+<div class="toolbar">
+  <label class="search" data-icon="search">
+    <input id="search" type="search" placeholder="Filter by title..." aria-label="Filter sessions by title">
+    <kbd id="kbd"></kbd>
+  </label>
+  <div class="selectbar">
+    <label class="selectall"><input id="all" type="checkbox" aria-label="Select all"> <span id="count">Select all</span></label>
+    <div class="bulk">
+      <button id="bulkResume" class="btn primary" data-icon="play" disabled>Resume</button>
+      <button id="bulkPlan" class="btn" data-icon="calendar" disabled>Plan</button>
+      <button id="bulkFork" class="btn" data-icon="fork" disabled>Fork</button>
+      <button id="bulkDelete" class="btn danger" disabled>Delete</button>
+    </div>
+  </div>
+</div>
+<main id="list" aria-live="polite"></main>
+<div id="menu" class="menu" role="menu" hidden></div>
+<script nonce="{{nonce}}" src="{{js}}"></script>
+</body>
+</html>

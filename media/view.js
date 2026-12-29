@@ -1,0 +1,262 @@
+const vscode = acquireVsCodeApi();
+const $ = (id) => document.getElementById(id);
+const list = $('list');
+const search = $('search');
+const all = $('all');
+const count = $('count');
+const menu = $('menu');
+const bulk = { resume: $('bulkResume'), resumePlan: $('bulkPlan'), fork: $('bulkFork') };
+const bulkDelete = $('bulkDelete');
+
+let groups = [];
+const selected = new Set();
+search.value = vscode.getState()?.filter ?? '';
+
+const ICONS = {
+  logo:
+    '<defs><linearGradient id="lg" gradientUnits="userSpaceOnUse" x1="2" y1="2" x2="22" y2="22"><stop offset="0" stop-color="#c4b5fd"/><stop offset="1" stop-color="#7c3aed"/></linearGradient></defs>' +
+    '<g stroke="url(#lg)" stroke-width="2.2" stroke-linecap="round">' +
+    [0, 30, 60, 90, 120, 150].map((a) => `<path d="M12 2.5v19" transform="rotate(${a} 12 12)"/>`).join('') +
+    '</g>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  gear:
+    '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  play: '<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>',
+  skip: '<path d="M4 6.5v11l7-5.5zM12 6.5v11l7-5.5z" fill="currentColor"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M16 3v4M8 3v4M3.5 10h17"/>',
+  fork: '<circle cx="12" cy="18" r="2.5"/><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M18 8.5v1.5a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8.5M12 12v3.5"/>',
+  branch: '<path d="M6 3v12"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M18 8.5a9 9 0 0 1-9 9"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2M5.5 6l1 14h11l1-14M10 11v5M14 11v5"/>',
+  more: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
+  cube: '<path d="M21 7.5 12 3 3 7.5v9L12 21l9-4.5z"/><path d="m3 7.5 9 4.5 9-4.5M12 12v9"/>',
+  layers: '<path d="m12 3 9 4.5-9 4.5-9-4.5z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>',
+  file: '<path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/>',
+  terminal: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>',
+  sliders: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+};
+
+const MODES = { bypassPermissions: 'Skip permissions', plan: 'Plan mode', acceptEdits: 'Accept edits' };
+const TILES = ['cube', 'layers', 'gear', 'file'];
+
+const send = (type, extra = {}) => vscode.postMessage({ type, ...extra });
+
+function icon(name) {
+  const t = document.createElement('template');
+  t.innerHTML = `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+  return t.content.firstChild;
+}
+
+function el(tag, cls, text, iconName) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (iconName) e.append(icon(iconName));
+  if (text !== undefined) e.append(document.createTextNode(text));
+  return e;
+}
+
+function button(label, cls, iconName, title, onClick) {
+  const b = el('button', cls, label, iconName);
+  b.title = title;
+  b.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onClick(e);
+  });
+  return b;
+}
+
+function ago(ms) {
+  const m = Math.round((Date.now() - ms) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m}m ago`;
+  const h = Math.round(m / 60);
+  return h < 24 ? `${h}h ago` : `${Math.round(h / 24)}d ago`;
+}
+
+function tileIcon(s) {
+  if (/\(Branch( \d+)?\)$/.test(s.title)) return 'branch';
+  let h = 0;
+  for (const ch of s.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return TILES[h % TILES.length];
+}
+
+function shown() {
+  const f = search.value.trim().toLowerCase();
+  return groups.map((g) => ({ ...g, sessions: f ? g.sessions.filter((s) => s.title.toLowerCase().includes(f)) : g.sessions }));
+}
+
+// Bulk actions touch only what is on screen, so a filter never hides a selected session.
+const visible = () => shown().flatMap((g) => g.sessions);
+const picked = () => visible().filter((s) => selected.has(s.id)).map((s) => s.id);
+
+function toggle(id, on) {
+  if (on) selected.add(id);
+  else selected.delete(id);
+  render();
+}
+
+function openMenu(s, anchor) {
+  const act = (type) => () => {
+    closeMenu();
+    send(type, { id: s.id });
+  };
+  const items = [
+    button('Resume with preset…', 'menu-item', 'sliders', 'Resume with a preset from settings', act('resumeWith')),
+    button('Copy session ID', 'menu-item', 'copy', s.id, act('copyId')),
+    button('Open transcript', 'menu-item', 'file', 'Open the .jsonl transcript', act('openTranscript')),
+    button('Delete', 'menu-item danger', 'trash', 'Delete this session', () => {
+      closeMenu();
+      send('delete', { ids: [s.id] });
+    }),
+  ];
+  items[3].disabled = !!s.running;
+  if (s.running) items[3].title = 'Running sessions cannot be deleted';
+  menu.replaceChildren(...items);
+  menu.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  menu.style.top = `${r.bottom + window.scrollY + 4}px`;
+  menu.style.left = `${Math.max(8, r.right - menu.offsetWidth)}px`;
+  items[0].focus();
+}
+
+function closeMenu() {
+  menu.hidden = true;
+}
+
+function card(s) {
+  const sel = selected.has(s.id);
+  const c = el('article', `card${sel ? ' selected' : ''}${s.running ? ` running ${s.running}` : ''}`);
+  c.title = [`ID: ${s.id}`, s.version && `Claude Code ${s.version}`, `Updated ${new Date(s.mtime).toLocaleString()}`]
+    .filter(Boolean)
+    .join('\n');
+  c.addEventListener('click', (e) => {
+    if (e.target === c || e.target.closest('.title, .tile')) toggle(s.id, !sel);
+  });
+
+  const box = el('input', 'check');
+  box.type = 'checkbox';
+  box.checked = sel;
+  box.setAttribute('aria-label', `Select ${s.title}`);
+  box.addEventListener('change', () => toggle(s.id, box.checked));
+
+  const tile = el('div', 'tile', undefined, tileIcon(s));
+
+  const head = el('div', 'card-head');
+  head.append(
+    el('div', 'title', s.title),
+    button('', 'icon-btn ghost more', 'more', 'More actions', (e) => openMenu(s, e.currentTarget)),
+  );
+
+  const meta = el('div', 'meta');
+  meta.append(
+    s.running
+      ? el('span', 'status', s.running === 'busy' ? 'Working' : 'Waiting for input')
+      : el('span', 'time', ago(s.mtime), 'clock'),
+  );
+  if (s.branch) meta.append(el('span', 'chip', s.branch, 'branch'));
+  if (MODES[s.permissionMode]) meta.append(el('span', `mode mode-${s.permissionMode}`, MODES[s.permissionMode], 'gear'));
+
+  const act = (type) => () => send(type, { id: s.id });
+  const actions = el('div', 'actions');
+  actions.append(
+    s.running && s.attached
+      ? button('Open', 'btn running-btn', 'terminal', 'Show the terminal this session runs in', act('resume'))
+      : button(
+          'Resume',
+          `btn ${sel ? 'primary' : 'solid'}`,
+          'play',
+          s.running ? 'Running in another terminal' : 'claude --resume',
+          act('resume'),
+        ),
+    button('Skip', 'btn muted', 'skip', 'Resume with --dangerously-skip-permissions', act('resumeSkip')),
+    button('Plan', 'btn', 'calendar', 'Resume in plan mode', act('resumePlan')),
+    button('Fork', 'btn', 'fork', 'Resume as a new branch (--fork-session)', act('fork')),
+  );
+
+  const body = el('div', 'body');
+  body.append(head, meta, actions);
+  c.append(box, tile, body);
+  return c;
+}
+
+function empty(filtered, folder) {
+  const e = el('div', 'empty');
+  e.append(el('p', '', filtered ? 'No session matches the filter.' : 'No Claude session for this folder yet.'));
+  if (!filtered) e.append(button('New session', 'btn primary', 'plus', 'Start Claude here', () => send('new', { folder })));
+  return e;
+}
+
+function render() {
+  const ids = new Set(groups.flatMap((g) => g.sessions.map((s) => s.id)));
+  for (const id of selected) if (!ids.has(id)) selected.delete(id);
+
+  const filtered = !!search.value.trim();
+  list.replaceChildren();
+  for (const g of shown()) {
+    if (groups.length > 1) {
+      const h = el('h2', 'group', g.name);
+      h.append(button('', 'icon-btn ghost', 'plus', `New session in ${g.name}`, () => send('new', { folder: g.index })));
+      list.append(h);
+    }
+    if (g.sessions.length) list.append(...g.sessions.map(card));
+    else list.append(empty(filtered, g.index));
+  }
+
+  const candidates = visible();
+  const n = picked().length;
+  all.disabled = !candidates.length;
+  all.checked = n > 0 && n === candidates.length;
+  all.indeterminate = n > 0 && n < candidates.length;
+  count.textContent = n ? `${n} selected` : 'Select all';
+  for (const b of [...Object.values(bulk), bulkDelete]) b.disabled = !n;
+}
+
+function decorate() {
+  for (const e of document.querySelectorAll('[data-icon]')) e.prepend(icon(e.dataset.icon));
+  bulkDelete.append(icon('trash'));
+  $('kbd').textContent = /Mac/.test(navigator.userAgent) ? '⌘K' : 'Ctrl K';
+}
+
+decorate();
+$('new').addEventListener('click', () => send('new'));
+$('settings').addEventListener('click', () => send('settings'));
+$('refresh').addEventListener('click', () => send('refresh'));
+all.addEventListener('change', () => {
+  for (const s of visible()) {
+    if (all.checked) selected.add(s.id);
+    else selected.delete(s.id);
+  }
+  render();
+});
+for (const [action, b] of Object.entries(bulk)) b.addEventListener('click', () => send('bulk', { action, ids: picked() }));
+bulkDelete.addEventListener('click', () => send('delete', { ids: picked() }));
+search.addEventListener('input', () => {
+  vscode.setState({ filter: search.value });
+  render();
+});
+document.addEventListener('click', (e) => {
+  if (!menu.hidden && !menu.contains(e.target)) closeMenu();
+});
+window.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    search.focus();
+    search.select();
+  } else if (e.key === 'Escape') {
+    if (!menu.hidden) closeMenu();
+    else if (selected.size) {
+      selected.clear();
+      render();
+    }
+  }
+});
+window.addEventListener('message', (e) => {
+  if (e.data.type !== 'state') return;
+  groups = e.data.groups;
+  closeMenu();
+  render();
+});
+send('ready');
