@@ -4,6 +4,10 @@ Lists the Claude Code sessions of each open workspace folder (read from `~/.clau
 editor terminal tab: resume, resume with `--dangerously-skip-permissions`, resume in plan mode, fork, or any preset.
 A session counts as running while a live Claude Code process lists it in `~/.claude/sessions/<pid>.json`.
 
+The status bar counts the workspace's running sessions (`2 working · 3 waiting`). When a session finishes its turn
+and waits for input, a notification says so, unless you are looking at its terminal. A card whose session ran on
+another git branch than the workspace is on now shows its branch in amber.
+
 ## Install
 
 1. Download `csession-desk-<version>.vsix` from the
@@ -21,6 +25,10 @@ It needs the Claude Code CLI (`claude`) on the `PATH`. To update, install the ne
 - `claudeSessions.confirmSkipPermissions`: ask before a skip-permissions run (default `true`).
 - `claudeSessions.restoreOnStartup`: `ask` (default), `always` or `never`; see below.
 - `claudeSessions.continuePrompt`: sent to a restored session that was mid-task (default `continue`; empty to only reopen).
+- `claudeSessions.terminal`: `editor` (default) or `external`. `external` opens each session as a tab of a Windows
+  Terminal window (or a cmd window without it), so it keeps running when VS Code closes. Windows only. The list
+  still shows these sessions as running, but **Open** cannot bring their window forward.
+- `claudeSessions.notifyOnFinish`: notify when a session waits for input (default `true`).
 
 ## Sessions stopped by a VS Code exit
 
@@ -28,7 +36,7 @@ Closing VS Code kills the Claude processes in its terminals. The extension remem
 were running, and whether each was in the middle of a task. On the next start it offers **Restore all**: each session
 reopens in the permission mode it last ran in, and the unfinished ones receive the continue prompt. The list marks
 them **Interrupted** until you restore or dismiss them. A session you exit or close yourself while VS Code runs is
-not offered.
+not offered. With `claudeSessions.terminal` set to `external`, VS Code closing does not stop the sessions at all.
 
 ## Build
 

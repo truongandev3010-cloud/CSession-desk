@@ -172,3 +172,7 @@ export async function liveSessions(root = processesRoot()): Promise<Map<string, 
   );
   return live;
 }
+
+// Sessions that were busy at the last look and now wait for input; one that exited is not "finished".
+export const finished = (wasBusy: Map<string, boolean>, live: Map<string, Live>): string[] =>
+  [...live].filter(([id, l]) => !l.busy && wasBusy.get(id) === true).map(([id]) => id);

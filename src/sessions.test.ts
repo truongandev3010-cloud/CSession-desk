@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
-import { deleteSession, encodePath, findProjectDirs, listSessions, liveSessions } from './sessions';
+import { deleteSession, encodePath, findProjectDirs, finished, listSessions, liveSessions } from './sessions';
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'claude-sessions-'));
 const jsonl = (...rows: unknown[]) => rows.map((r) => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n') + '\n';
@@ -92,4 +92,15 @@ test('liveSessions keeps only live processes and prefers a busy one', async () =
   const live = await liveSessions(dir);
   assert.deepEqual([...live.keys()], ['a']);
   assert.equal(live.get('a')?.busy, true);
+});
+
+test('finished lists sessions that went from busy to waiting, not the ones that exited or just appeared', () => {
+  const was = new Map([['a', true], ['b', true], ['c', false], ['gone', true]]);
+  const now = new Map([
+    ['a', { pid: 1, busy: false }],
+    ['b', { pid: 2, busy: true }],
+    ['c', { pid: 3, busy: false }],
+    ['new', { pid: 4, busy: false }],
+  ]);
+  assert.deepEqual(finished(was, now), ['a']);
 });

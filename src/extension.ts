@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { openExternal } from './external';
 import { Seen, Tracked, markInterrupted, restoreArgs, track } from './restore';
 import {
   Live,
@@ -9,6 +10,7 @@ import {
   deleteSession,
   encodePath,
   findProjectDirs,
+  finished,
   listSessions,
   liveSessions,
   processesRoot,
@@ -31,6 +33,14 @@ const inWorkspace = (cwd?: string) =>
   (vscode.workspace.workspaceFolders ?? []).some(
     (f) => encodePath(f.uri.fsPath).toLowerCase() === encodePath(cwd).toLowerCase(),
   );
+
+type GitApi = { getRepository(uri: vscode.Uri): { state: { HEAD?: { name?: string } } } | null };
+
+// The built-in git extension knows the repository even when the folder is a subfolder of it.
+function headBranch(folder: vscode.WorkspaceFolder): string | undefined {
+  const git = vscode.extensions.getExtension<{ getAPI(v: 1): GitApi }>('vscode.git');
+  return git?.isActive ? git.exports.getAPI(1).getRepository(folder.uri)?.state.HEAD?.name : undefined;
+}
 
 const TRACKED = 'claudeSessions.tracked';
 
@@ -89,13 +99,20 @@ async function confirmSkip(): Promise<boolean> {
   return pick === run || pick === always;
 }
 
+const EXTERNAL = 'external';
+
 async function launch(
   cwd: string,
   name: string,
   args: string,
   opts: { confirmed?: boolean; reuse?: boolean } = {},
-): Promise<vscode.Terminal | undefined> {
+): Promise<vscode.Terminal | typeof EXTERNAL | undefined> {
   if (!opts.confirmed && args.includes(SKIP) && !(await confirmSkip())) return undefined;
+  const cmdline = `${config().get<string>('command', 'claude')} ${args}`.trim();
+  if (config().get<string>('terminal', 'editor') === EXTERNAL) {
+    if (openExternal(cwd, name, cmdline)) return EXTERNAL;
+    vscode.window.showWarningMessage('External terminals are supported on Windows only; opened in VS Code instead.');
+  }
   // VS Code revives a closed window's terminal tabs as idle shells; reuse that tab instead of opening a twin.
   const own = new Set(terminals.values());
   const revived = opts.reuse ? vscode.window.terminals.find((t) => t.name === name && !own.has(t)) : undefined;
@@ -108,7 +125,7 @@ async function launch(
       iconPath: new vscode.ThemeIcon('sparkle'),
     });
   terminal.show();
-  terminal.sendText(`${config().get<string>('command', 'claude')} ${args}`.trim());
+  terminal.sendText(cmdline);
   return terminal;
 }
 
@@ -131,7 +148,7 @@ async function resume(s: Session, extra = '', confirmed = false): Promise<void> 
   const cwd = s.cwd ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? path.dirname(s.file);
   const name = fork ? s.title.slice(0, 30) : terminalName(s);
   const terminal = await launch(cwd, name, `--resume ${s.id} ${extra}`, { confirmed });
-  if (terminal && !fork) terminals.set(s.id, terminal);
+  if (terminal && terminal !== EXTERNAL && !fork) terminals.set(s.id, terminal);
 }
 
 async function workspaceSessions(): Promise<Session[]> {
@@ -153,7 +170,7 @@ async function restore(ids: string[]): Promise<void> {
     const args = restoreArgs(s.id, s.permissionMode, t.busy, prompt);
     const terminal = await launch(s.cwd ?? t.cwd, terminalName(s), args, { confirmed: true, reuse: true });
     if (!terminal) continue;
-    terminals.set(s.id, terminal);
+    if (terminal !== EXTERNAL) terminals.set(s.id, terminal);
     restarted.push(s.id);
   }
   await tracker.restarted(restarted);
@@ -176,6 +193,31 @@ async function offerRestore(): Promise<void> {
   );
   if (pick === restoreAll) await restore(ids);
   else if (pick === dismiss) await tracker.forget(ids);
+}
+
+let wasBusy = new Map<string, boolean>();
+
+// Status bar counts, and a notification when a session of this workspace finishes its turn.
+async function announce(live: Map<string, Live>, bar: vscode.StatusBarItem): Promise<void> {
+  const mine = new Map([...live].filter(([, l]) => inWorkspace(l.cwd)));
+  const done = finished(wasBusy, mine);
+  wasBusy = new Map([...mine].map(([id, l]) => [id, l.busy]));
+
+  const busy = [...mine.values()].filter((l) => l.busy).length;
+  bar.text = `$(${busy ? 'loading~spin' : 'sparkle'}) ${busy} working · ${mine.size - busy} waiting`;
+  if (mine.size) bar.show();
+  else bar.hide();
+
+  if (!done.length || !config().get<boolean>('notifyOnFinish', true)) return;
+  const byId = new Map((await workspaceSessions()).map((s) => [s.id, s]));
+  for (const id of done) {
+    const own = terminals.get(id);
+    if (own && vscode.window.state.focused && vscode.window.activeTerminal === own) continue;
+    const open = 'Open';
+    void vscode.window
+      .showInformationMessage(`Claude is waiting for you: ${byId.get(id)?.title ?? id.slice(0, 8)}`, ...(own ? [open] : []))
+      .then((pick) => pick === open && own?.show());
+  }
 }
 
 async function resumeWith(s: Session): Promise<void> {
@@ -251,6 +293,7 @@ class SessionsView implements vscode.WebviewViewProvider {
     const rank = (s: { running?: string; interrupted?: string }) => (s.running ? 2 : s.interrupted ? 1 : 0);
     const groups = await Promise.all(
       folders.map(async (f) => {
+        const head = headBranch(f);
         const sessions = (await listSessions(await findProjectDirs(projectsRoot(), f.uri.fsPath)))
           .map((s) => {
             const running = live.has(s.id) ? (live.get(s.id)?.busy ? 'busy' : 'idle') : undefined;
@@ -259,6 +302,7 @@ class SessionsView implements vscode.WebviewViewProvider {
               running,
               interrupted: running ? undefined : interrupted.get(s.id),
               attached: !!running && adopt(s),
+              offBranch: head && s.branch && s.branch !== head ? head : undefined,
             };
           })
           .sort((a, b) => rank(b) - rank(a));
@@ -346,11 +390,19 @@ export function activate(context: vscode.ExtensionContext): void {
   const provider = new SessionsView(vscode.Uri.joinPath(context.extensionUri, 'media'));
   tracker = new Tracker(context.workspaceState);
 
+  const bar = vscode.window.createStatusBarItem('claudeSessions.status', vscode.StatusBarAlignment.Left, 50);
+  bar.name = 'CSession-desk';
+  bar.tooltip = 'Claude sessions of this workspace. Click to open CSession-desk.';
+  bar.command = 'workbench.view.extension.claudeSessions';
+
   // Mark what VS Code's last exit killed before any sync runs, or the grace period would drop those sessions first.
   const started = (async () => tracker.startup(await liveSessions()))();
+  // The 30 s clock also picks up a branch checkout for the off-branch warning.
   const sync = async () => {
     await started;
-    await tracker.sync(await liveSessions());
+    const live = await liveSessions();
+    await tracker.sync(live);
+    await announce(live, bar);
     await provider.refresh();
   };
 
@@ -379,7 +431,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const clock = setInterval(() => void sync(), 30_000);
 
   void started.then(async () => {
-    await provider.refresh();
+    await sync();
     await offerRestore();
     await provider.refresh();
   });
@@ -405,6 +457,7 @@ export function activate(context: vscode.ExtensionContext): void {
       refreshSoon();
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => provider.refresh()),
+    bar,
     { dispose: () => clearInterval(clock) },
   );
 }

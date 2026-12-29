@@ -2,7 +2,7 @@
   "name": "csession-desk",
   "displayName": "CSession-desk",
   "description": "List and reopen Claude Code sessions of the open folder",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "publisher": "local",
   "license": "MIT",
   "private": true,
@@ -120,6 +120,24 @@
           "type": "string",
           "default": "continue",
           "description": "Sent to a restored session that was in the middle of a task. Leave empty to only reopen it."
+        },
+        "claudeSessions.terminal": {
+          "type": "string",
+          "enum": [
+            "editor",
+            "external"
+          ],
+          "default": "editor",
+          "enumDescriptions": [
+            "A terminal tab in the VS Code editor area",
+            "Windows Terminal (or a cmd window) outside VS Code: the session keeps running when VS Code closes. Windows only."
+          ],
+          "description": "Where sessions open."
+        },
+        "claudeSessions.notifyOnFinish": {
+          "type": "boolean",
+          "default": true,
+          "description": "Notify when a session of this workspace finishes its turn and waits for input, unless you are looking at its terminal."
         }
       }
     }

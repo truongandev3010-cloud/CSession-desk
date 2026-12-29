@@ -182,7 +182,11 @@ function card(s) {
         ? el('span', 'status stopped', s.interrupted === 'busy' ? 'Interrupted mid-task' : 'Interrupted', 'alert')
         : el('span', 'time', ago(s.mtime), 'clock'),
   );
-  if (s.branch) meta.append(el('span', 'chip', s.branch, 'branch'));
+  if (s.branch) {
+    const chip = el('span', s.offBranch ? 'chip off' : 'chip', s.branch, s.offBranch ? 'alert' : 'branch');
+    chip.title = s.offBranch ? `This session ran on ${s.branch}; the workspace is on ${s.offBranch} now` : 'Git branch';
+    meta.append(chip);
+  }
   if (MODES[s.permissionMode]) meta.append(el('span', `mode mode-${s.permissionMode}`, MODES[s.permissionMode], 'gear'));
 
   const act = (type) => () => send(type, { id: s.id });

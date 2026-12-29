@@ -556,6 +556,12 @@ input[type='checkbox']:disabled {
   border-radius: 999px;
 }
 
+.chip.off {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 55%, transparent);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+
 .status {
   font-weight: 600;
   color: var(--run);
