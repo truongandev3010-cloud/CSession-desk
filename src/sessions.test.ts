@@ -92,6 +92,23 @@ test('liveSessions keeps only live processes and prefers a busy one', async () =
   const live = await liveSessions(dir);
   assert.deepEqual([...live.keys()], ['a']);
   assert.equal(live.get('a')?.busy, true);
+  assert.equal(live.get('a')?.panel, false);
+});
+
+test('liveSessions marks a session that one of its processes runs in the Claude Code panel', async () => {
+  const dir = project('processes-panel', {
+    [`${process.pid}.json`]: JSON.stringify({ pid: process.pid, sessionId: 'p', status: 'busy', entrypoint: 'cli' }),
+    [`${process.ppid}.json`]: JSON.stringify({ pid: process.ppid, sessionId: 'p', status: 'idle', entrypoint: 'claude-vscode' }),
+  });
+  const live = await liveSessions(dir);
+  assert.equal(live.get('p')?.panel, true);
+  assert.equal(live.get('p')?.busy, true);
+});
+
+test('parseSession keeps the entrypoint of the last process that wrote', async () => {
+  const dir = project('entry', { 'e.jsonl': jsonl(user('go', { entrypoint: 'cli' }), user('again', { entrypoint: 'claude-vscode' })) });
+  const [s] = await listSessions([dir]);
+  assert.equal(s.entrypoint, 'claude-vscode');
 });
 
 test('midTurn is set while a tool call or a prompt has no answer', async () => {

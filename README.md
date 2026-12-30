@@ -49,7 +49,9 @@ Closing VS Code kills the Claude processes in its terminals. The extension remem
 were running, and whether each was in the middle of a task. On the next start it offers **Restore all**: each session
 reopens in the permission mode it last ran in, and the unfinished ones receive the continue prompt. The list marks
 them **Interrupted** until you restore or dismiss them. A session you exit or close yourself while VS Code runs is
-not offered. With `claudeSessions.terminal` set to `external`, VS Code closing does not stop the sessions at all.
+not offered. A session that last ran in the Claude Code for VS Code panel (its transcript says so) reopens in that
+panel instead; the panel only types the continue prompt into its input box, so press Enter to send it. With
+`claudeSessions.terminal` set to `external`, VS Code closing does not stop the sessions at all.
 
 A session that nothing tracked, because the window ran an older version of the extension or crashed before it
 looked, is still offered when its transcript stops in the middle of a turn (a tool call or a prompt with no answer)

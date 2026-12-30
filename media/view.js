@@ -248,8 +248,11 @@ function card(s) {
     // Running elsewhere: resuming it means a second copy, so Stop leads; Plan comes back once it is stopped.
     actions.append(stop, skip, resume, fork);
   } else if (s.interrupted) {
-    const hint = s.interrupted === 'busy' ? ' and send the continue prompt' : '';
-    actions.append(button('Restore', 'btn restore-btn', 'restore', `Reopen in its last permission mode${hint}`, act('restore')), skip, plan, fork);
+    const busy = s.interrupted === 'busy';
+    const where = s.inPanel
+      ? `Reopen in the Claude Code panel${busy ? ', with the continue prompt typed in for you to send' : ''}`
+      : `Reopen in its last permission mode${busy ? ' and send the continue prompt' : ''}`;
+    actions.append(button('Restore', 'btn restore-btn', 'restore', where, act('restore')), skip, plan, fork);
   } else {
     actions.append(skip, resume, plan, fork);
   }

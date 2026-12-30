@@ -13,7 +13,11 @@ export interface Session {
   mtime: number;
   // The transcript stops in the middle of a turn: a tool call or a prompt that got no answer.
   midTurn?: boolean;
+  // Where it last ran: `cli` in a terminal, `claude-vscode` in the Claude Code for VS Code panel.
+  entrypoint?: string;
 }
+
+export const PANEL_ENTRYPOINT = 'claude-vscode';
 
 // Claude Code re-appends titles near the end of a transcript; the first real prompt sits within ~90 KB of the start.
 const HEAD_BYTES = 128 * 1024;
@@ -103,6 +107,7 @@ export async function parseSession(file: string, size: number, mtime: number): P
   let branch: string | undefined;
   let version: string | undefined;
   let permissionMode: string | undefined;
+  let entrypoint: string | undefined;
   for (const o of [...lines(head), ...lines(tail)]) {
     if (o.type === 'custom-title' && o.customTitle) customTitle = o.customTitle;
     if (o.type === 'ai-title' && o.aiTitle) aiTitle = o.aiTitle;
@@ -111,13 +116,14 @@ export async function parseSession(file: string, size: number, mtime: number): P
     cwd ??= o.cwd;
     if (o.gitBranch) branch = o.gitBranch;
     if (o.version) version = o.version;
+    if (o.entrypoint) entrypoint = o.entrypoint;
   }
   // Only the end tells: a head-only answer would be a tool call from hours ago. Unknown counts as finished.
   let midTurn = false;
   for (const o of lines(tail || head)) midTurn = turnOpen(o) ?? midTurn;
   const title = customTitle ?? aiTitle ?? prompt?.slice(0, 80);
   if (!title) return undefined;
-  return { id: path.basename(file, '.jsonl'), file, title, cwd, branch, version, permissionMode, mtime, midTurn };
+  return { id: path.basename(file, '.jsonl'), file, title, cwd, branch, version, permissionMode, mtime, midTurn, entrypoint };
 }
 
 const cache = new Map<string, { key: string; session?: Session }>();
@@ -156,6 +162,8 @@ export interface Live {
   pid: number;
   busy: boolean;
   cwd?: string;
+  // One of its processes is the Claude Code for VS Code panel.
+  panel?: boolean;
 }
 
 function alive(pid: number): boolean {
@@ -180,7 +188,10 @@ export async function liveSessions(root = processesRoot()): Promise<Map<string, 
           const m = JSON.parse(await fs.readFile(path.join(root, n), 'utf8'));
           if (typeof m.sessionId !== 'string' || typeof m.pid !== 'number' || !alive(m.pid)) return;
           const busy = m.status === 'busy';
-          if (!live.get(m.sessionId)?.busy) live.set(m.sessionId, { pid: m.pid, busy, cwd: m.cwd });
+          const prev = live.get(m.sessionId);
+          const panel = !!prev?.panel || m.entrypoint === PANEL_ENTRYPOINT;
+          if (!prev?.busy) live.set(m.sessionId, { pid: m.pid, busy, cwd: m.cwd, panel });
+          else prev.panel = panel;
         } catch {
           // being rewritten right now; the next refresh reads it
         }

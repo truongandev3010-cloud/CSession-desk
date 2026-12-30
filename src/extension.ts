@@ -8,6 +8,7 @@ import { isClaude, processName, stopProcess } from './stop';
 import { Seen, Tracked, markInterrupted, restoreArgs, track } from './restore';
 import {
   Live,
+  PANEL_ENTRYPOINT,
   Session,
   deleteSession,
   encodePath,
@@ -192,6 +193,12 @@ async function restore(ids: string[]): Promise<void> {
   for (const t of entries) {
     const s = byId.get(t.id);
     if (!s) continue;
+    if (s.entrypoint === PANEL_ENTRYPOINT && vscode.extensions.getExtension(CLAUDE_EXT)) {
+      // The panel types the prompt into its input box instead of sending it; it offers no way to send one.
+      await vscode.commands.executeCommand('claude-vscode.editor.open', s.id, t.busy && prompt ? prompt : undefined);
+      restarted.push(s.id);
+      continue;
+    }
     const terminal = await launch(s.cwd ?? t.cwd, terminalName(s), restoreArgs(s.id, s.permissionMode), {
       confirmed: true,
       reuse: true,
@@ -215,7 +222,8 @@ async function offerRestore(): Promise<void> {
   const dismiss = 'Dismiss';
   const pick = await vscode.window.showInformationMessage(
     `${list.length} Claude session(s) stopped when VS Code closed${unfinished ? `, ${unfinished} in the middle of a task` : ''}. ` +
-      'Restore reopens each in its last permission mode and sends the continue prompt to unfinished ones.',
+      'Restore reopens each where it last ran: a terminal in its last permission mode, with the continue prompt sent to ' +
+      'unfinished ones, or the Claude Code panel, with the prompt typed in for you to send.',
     restoreAll,
     dismiss,
   );
@@ -286,7 +294,9 @@ async function openInPanel(s: Session): Promise<void> {
     vscode.window.showWarningMessage('Install the Claude Code for VS Code extension (anthropic.claude-code) first.');
     return;
   }
-  if ((await liveSessions()).has(s.id) && !(await allowSecondCopy(s))) return;
+  const live = (await liveSessions()).get(s.id);
+  // Already in a panel: the command just brings that tab forward.
+  if (live && !live.panel && !(await allowSecondCopy(s))) return;
   await vscode.commands.executeCommand('claude-vscode.editor.open', s.id);
 }
 
@@ -375,6 +385,7 @@ class SessionsView implements vscode.WebviewViewProvider {
               running,
               interrupted: running ? undefined : interrupted.get(s.id),
               attached: !!running && adopt(s),
+              inPanel: s.entrypoint === PANEL_ENTRYPOINT,
               offBranch: head && s.branch && s.branch !== head ? head : undefined,
             };
           })

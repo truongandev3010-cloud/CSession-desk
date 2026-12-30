@@ -2,7 +2,7 @@
   "name": "csession-desk",
   "displayName": "CSession-desk",
   "description": "List and reopen Claude Code sessions of the open folder",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "publisher": "local",
   "license": "MIT",
   "private": true,
