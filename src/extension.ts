@@ -379,7 +379,7 @@ class SessionsView implements vscode.WebviewViewProvider {
             };
           })
           .sort((a, b) => rank(b) - rank(a));
-        return { name: f.name, index: f.index, sessions };
+        return { name: f.name, index: f.index, head, sessions };
       }),
     );
     this.byId = new Map(groups.flatMap((g) => g.sessions).map((s) => [s.id, s]));

@@ -2,6 +2,7 @@ const vscode = acquireVsCodeApi();
 const $ = (id) => document.getElementById(id);
 const list = $('list');
 const search = $('search');
+const branchSel = $('branch');
 const all = $('all');
 const count = $('count');
 const menu = $('menu');
@@ -18,6 +19,10 @@ let lastRender = 0;
 const MIN_SPIN_MS = 400;
 let loadingSince = 0;
 search.value = vscode.getState()?.filter ?? '';
+// '' all branches, CURRENT each folder's checked-out branch, anything else that branch name.
+const CURRENT = '\u0000current';
+let branch = vscode.getState()?.branch ?? '';
+const saveState = () => vscode.setState({ filter: search.value, branch });
 
 const ICONS = {
   logo:
@@ -96,7 +101,37 @@ function tileIcon(s) {
 
 function shown() {
   const f = search.value.trim().toLowerCase();
-  return groups.map((g) => ({ ...g, sessions: f ? g.sessions.filter((s) => s.title.toLowerCase().includes(f)) : g.sessions }));
+  const onBranch = (g, s) => !branch || s.branch === (branch === CURRENT ? g.head : branch);
+  return groups.map((g) => ({
+    ...g,
+    sessions: g.sessions.filter((s) => onBranch(g, s) && (!f || s.title.toLowerCase().includes(f))),
+  }));
+}
+
+function setBranch(value) {
+  branch = value;
+  saveState();
+  render();
+}
+
+// Rebuilt on every render: the branches come and go with the sessions and the checkout.
+function branchOptions() {
+  const counts = new Map();
+  for (const s of groups.flatMap((g) => g.sessions)) if (s.branch) counts.set(s.branch, (counts.get(s.branch) ?? 0) + 1);
+  const heads = [...new Set(groups.map((g) => g.head).filter(Boolean))];
+  if (branch === CURRENT ? !heads.length : branch && !counts.has(branch)) branch = '';
+  const option = (value, label) => {
+    const o = el('option', '', label);
+    o.value = value;
+    return o;
+  };
+  branchSel.replaceChildren(
+    option('', 'All branches'),
+    ...(heads.length ? [option(CURRENT, `Current branch · ${heads.join(', ')}`)] : []),
+    ...[...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([b, n]) => option(b, `${b} (${n})`)),
+  );
+  branchSel.value = branch;
+  branchSel.disabled = !counts.size;
 }
 
 // Bulk actions touch only what is on screen, so a filter never hides a selected session.
@@ -188,7 +223,12 @@ function card(s) {
   );
   if (s.branch) {
     const chip = el('span', s.offBranch ? 'chip off' : 'chip', s.branch, s.offBranch ? 'alert' : 'branch');
-    chip.title = s.offBranch ? `This session ran on ${s.branch}; the workspace is on ${s.offBranch} now` : 'Git branch';
+    chip.title = `${s.offBranch ? `This session ran on ${s.branch}; the workspace is on ${s.offBranch} now. ` : ''}Click to show only this branch`;
+    chip.classList.add('clickable');
+    chip.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setBranch(s.branch);
+    });
     meta.append(chip);
   }
   if (MODES[s.permissionMode]) meta.append(el('span', `mode mode-${s.permissionMode}`, MODES[s.permissionMode], 'gear'));
@@ -249,7 +289,8 @@ function render() {
   const ids = new Set(groups.flatMap((g) => g.sessions.map((s) => s.id)));
   for (const id of selected) if (!ids.has(id)) selected.delete(id);
 
-  const filtered = !!search.value.trim();
+  branchOptions();
+  const filtered = !!search.value.trim() || !!branch;
   list.replaceChildren();
   const stopped = groups.flatMap((g) => g.sessions).filter((s) => s.interrupted);
   if (stopped.length) list.append(banner(stopped));
@@ -320,9 +361,10 @@ all.addEventListener('change', () => {
 for (const [action, b] of Object.entries(bulk)) b.addEventListener('click', () => send('bulk', { action, ids: picked() }));
 bulkDelete.addEventListener('click', () => send('delete', { ids: picked() }));
 search.addEventListener('input', () => {
-  vscode.setState({ filter: search.value });
+  saveState();
   render();
 });
+branchSel.addEventListener('change', () => setBranch(branchSel.value));
 document.addEventListener('click', (e) => {
   if (!menu.hidden && !menu.contains(e.target)) closeMenu();
 });

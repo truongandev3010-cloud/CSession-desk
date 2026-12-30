@@ -23,10 +23,13 @@
 </header>
 <div id="progress" class="progress" role="progressbar" aria-label="Loading sessions" hidden></div>
 <div class="toolbar">
-  <label class="search" data-icon="search">
-    <input id="search" type="search" placeholder="Filter by title..." aria-label="Filter sessions by title">
-    <kbd id="kbd"></kbd>
-  </label>
+  <div class="filters">
+    <label class="search" data-icon="search">
+      <input id="search" type="search" placeholder="Filter by title..." aria-label="Filter sessions by title">
+      <kbd id="kbd"></kbd>
+    </label>
+    <select id="branch" class="branch-filter" aria-label="Filter sessions by git branch"></select>
+  </div>
   <div class="selectbar">
     <label class="selectall"><input id="all" type="checkbox" aria-label="Select all"> <span id="count">Select all</span></label>
     <div class="bulk">

@@ -4,6 +4,10 @@ Lists the Claude Code sessions of each open workspace folder (read from `~/.clau
 editor terminal tab: resume, resume with `--dangerously-skip-permissions`, resume in plan mode, fork, or any preset.
 A session counts as running while a live Claude Code process lists it in `~/.claude/sessions/<pid>.json`.
 
+The branch picker next to the search box shows all sessions, those of the branch each folder has checked out
+(it follows a checkout), or those of one branch; clicking a branch chip on a card picks that branch. A session's
+branch is the last one its transcript records.
+
 **Stop** on a running card ends that session's Claude process, wherever it runs, after a confirmation (on Windows
 with its child processes). It first checks that the pid still belongs to Claude, and a session stopped this way is
 not offered for restore.

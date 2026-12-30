@@ -243,6 +243,50 @@ h1 {
   background: var(--bg);
 }
 
+.filters {
+  display: flex;
+  gap: 8px;
+}
+
+.filters .search {
+  flex: 1;
+  min-width: 0;
+}
+
+.branch-filter {
+  flex: none;
+  width: 38%;
+  padding: 0 8px;
+  font: inherit;
+  color: var(--text);
+  text-overflow: ellipsis;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  outline: none;
+}
+
+.branch-filter:focus {
+  border-color: var(--accent-line);
+}
+
+.branch-filter:disabled {
+  opacity: 0.5;
+}
+
+.branch-filter option {
+  color: var(--text);
+  background: var(--card);
+}
+
+.chip.clickable {
+  cursor: pointer;
+}
+
+.chip.clickable:hover {
+  border-color: var(--accent-line);
+}
+
 .search {
   display: flex;
   align-items: center;
