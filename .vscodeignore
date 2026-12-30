@@ -5,3 +5,4 @@ out/*.test.*
 out/**/*.map
 .gitignore
 .github/
+docs/
