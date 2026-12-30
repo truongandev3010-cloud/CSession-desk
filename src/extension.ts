@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { openExternal } from './external';
 import { ShellKind, quote, shellKind } from './shell';
+import { isClaude, processName, stopProcess } from './stop';
 import { Seen, Tracked, markInterrupted, restoreArgs, track } from './restore';
 import {
   Live,
@@ -46,16 +47,20 @@ function headBranch(folder: vscode.WorkspaceFolder): string | undefined {
 const TRACKED = 'claudeSessions.tracked';
 const LAST_START = 'claudeSessions.lastStart';
 const DAY = 24 * 60 * 60 * 1000;
+// Sessions stopped from the list during this run: their transcript ends mid-turn, but nobody wants them back.
+const STOPPED = 'claudeSessions.stopped';
 
 // Sessions of the workspace cut off mid-turn since the previous start: what that run stopped without tracking.
 async function orphans(state: vscode.Memento, live: Map<string, Live>): Promise<Seen[]> {
   const now = Date.now();
   const since = state.get<number>(LAST_START, now - DAY);
   await state.update(LAST_START, now);
+  const stopped = new Set(state.get<string[]>(STOPPED, []));
+  await state.update(STOPPED, []);
   const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
   const sessions = await workspaceSessions().catch(() => []);
   return sessions
-    .filter((s) => s.midTurn && s.mtime > since && !live.has(s.id))
+    .filter((s) => s.midTurn && s.mtime > since && !live.has(s.id) && !stopped.has(s.id))
     .map((s) => ({ id: s.id, cwd: s.cwd ?? folder, busy: true }));
 }
 
@@ -285,6 +290,37 @@ async function openInPanel(s: Session): Promise<void> {
   await vscode.commands.executeCommand('claude-vscode.editor.open', s.id);
 }
 
+let workspaceState: vscode.Memento;
+
+async function stop(s: Session): Promise<void> {
+  const live = (await liveSessions()).get(s.id);
+  if (!live) return;
+  if (!isClaude(await processName(live.pid))) {
+    vscode.window.showWarningMessage(`Process ${live.pid} is not Claude any more; "${s.title}" is not running.`);
+    return;
+  }
+  const go = 'Stop';
+  const pick = await vscode.window.showWarningMessage(
+    `Stop "${s.title}"?`,
+    {
+      modal: true,
+      detail: `${live.busy ? 'It is in the middle of a task, which stops where it is. ' : ''}You can resume the session later.`,
+    },
+    go,
+  );
+  if (pick !== go) return;
+  try {
+    await stopProcess(live.pid);
+  } catch (e) {
+    vscode.window.showErrorMessage(`Could not stop "${s.title}": ${e instanceof Error ? e.message : String(e)}`);
+    return;
+  }
+  await workspaceState.update(STOPPED, [...workspaceState.get<string[]>(STOPPED, []), s.id]);
+  await tracker.forget([s.id]);
+  // A killed process leaves its marker behind, so no watcher fires; the status bar and the list need a sync.
+  await vscode.commands.executeCommand('claudeSessions.refresh');
+}
+
 const ACTIONS: Record<string, (s: Session) => unknown> = {
   resume: (s) => resume(s),
   resumeSkip: (s) => resume(s, SKIP),
@@ -292,6 +328,7 @@ const ACTIONS: Record<string, (s: Session) => unknown> = {
   fork: (s) => resume(s, FORK),
   resumeWith,
   openInPanel,
+  stop,
   copyId: async (s) => {
     await vscode.env.clipboard.writeText(s.id);
     vscode.window.setStatusBarMessage('Claude session ID copied', 2000);
@@ -425,6 +462,7 @@ function adopt(s: Session): boolean {
 export function activate(context: vscode.ExtensionContext): void {
   const provider = new SessionsView(vscode.Uri.joinPath(context.extensionUri, 'media'));
   tracker = new Tracker(context.workspaceState);
+  workspaceState = context.workspaceState;
 
   const bar = vscode.window.createStatusBarItem('claudeSessions.status', vscode.StatusBarAlignment.Left, 50);
   bar.name = 'CSession-desk';
@@ -485,7 +523,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('claudeSessions.list', provider),
-    vscode.commands.registerCommand('claudeSessions.refresh', () => provider.refresh()),
+    vscode.commands.registerCommand('claudeSessions.refresh', sync),
     vscode.commands.registerCommand('claudeSessions.new', () => pickNew()),
     vscode.commands.registerCommand('claudeSessions.newSkip', () => newSession(SKIP)),
     vscode.commands.registerCommand('claudeSessions.restore', async () => {

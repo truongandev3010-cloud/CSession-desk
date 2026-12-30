@@ -36,6 +36,7 @@ const ICONS = {
   fork: '<circle cx="12" cy="18" r="2.5"/><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M18 8.5v1.5a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8.5M12 12v3.5"/>',
   branch: '<path d="M6 3v12"/><circle cx="18" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M18 8.5a9 9 0 0 1-9 9"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M5.5 6l1 14h11l1-14M10 11v5M14 11v5"/>',
   more: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
   cube: '<path d="M21 7.5 12 3 3 7.5v9L12 21l9-4.5z"/><path d="m3 7.5 9 4.5 9-4.5M12 12v9"/>',
@@ -199,9 +200,13 @@ function card(s) {
   const plan = button('Plan', 'btn', 'calendar', 'Resume in plan mode', act('resumePlan'));
   const fork = button('Fork', 'btn', 'fork', 'Resume as a new branch (--fork-session)', act('fork'));
   const actions = el('div', 'actions');
+  const stop = button('Stop', 'btn danger', 'stop', 'Stop the Claude process of this session', act('stop'));
   if (s.running && s.attached) {
     // Every resume flavour of a session running in its own terminal just shows that terminal; only Fork differs.
-    actions.append(button('Open', 'btn running-btn', 'terminal', 'Show the terminal this session runs in', act('resume')), fork);
+    actions.append(button('Open', 'btn running-btn', 'terminal', 'Show the terminal this session runs in', act('resume')), fork, stop);
+  } else if (s.running) {
+    // Running elsewhere: resuming it means a second copy, so Stop leads; Plan comes back once it is stopped.
+    actions.append(stop, skip, resume, fork);
   } else if (s.interrupted) {
     const hint = s.interrupted === 'busy' ? ' and send the continue prompt' : '';
     actions.append(button('Restore', 'btn restore-btn', 'restore', `Reopen in its last permission mode${hint}`, act('restore')), skip, plan, fork);

@@ -4,6 +4,10 @@ Lists the Claude Code sessions of each open workspace folder (read from `~/.clau
 editor terminal tab: resume, resume with `--dangerously-skip-permissions`, resume in plan mode, fork, or any preset.
 A session counts as running while a live Claude Code process lists it in `~/.claude/sessions/<pid>.json`.
 
+**Stop** on a running card ends that session's Claude process, wherever it runs, after a confirmation (on Windows
+with its child processes). It first checks that the pid still belongs to Claude, and a session stopped this way is
+not offered for restore.
+
 With the Claude Code for VS Code extension installed, the orange ✳ on a card opens that session in its graphical
 panel instead of a terminal.
 
