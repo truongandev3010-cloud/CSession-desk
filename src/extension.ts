@@ -25,6 +25,9 @@ const FORK = '--fork-session';
 
 const config = () => vscode.workspace.getConfiguration('claudeSessions');
 
+// Tells the view a new VS Code start from a re-shown view, so its branch filter starts at All once per start.
+const LAUNCH = Date.now();
+
 // Terminals this extension opened, by session, so a click brings one back instead of starting a second copy.
 const terminals = new Map<string, vscode.Terminal>();
 
@@ -394,7 +397,12 @@ class SessionsView implements vscode.WebviewViewProvider {
       }),
     );
     this.byId = new Map(groups.flatMap((g) => g.sessions).map((s) => [s.id, s]));
-    void view.webview.postMessage({ type: 'state', groups, claudeExt: !!vscode.extensions.getExtension(CLAUDE_EXT) });
+    void view.webview.postMessage({
+      type: 'state',
+      groups,
+      claudeExt: !!vscode.extensions.getExtension(CLAUDE_EXT),
+      launch: LAUNCH,
+    });
   }
 
   private async onMessage(m: { type: string; id?: string; ids?: string[]; action?: string; folder?: number }) {

@@ -22,7 +22,8 @@ search.value = vscode.getState()?.filter ?? '';
 // '' all branches, CURRENT each folder's checked-out branch, anything else that branch name.
 const CURRENT = '\u0000current';
 let branch = vscode.getState()?.branch ?? '';
-const saveState = () => vscode.setState({ filter: search.value, branch });
+let launch = vscode.getState()?.launch;
+const saveState = () => vscode.setState({ filter: search.value, branch, launch });
 
 const ICONS = {
   logo:
@@ -391,6 +392,12 @@ window.addEventListener('message', (e) => {
     return;
   }
   if (e.data.type !== 'state') return;
+  if (e.data.launch !== launch) {
+    launch = e.data.launch;
+    branch = '';
+    lastJson = '';
+    saveState();
+  }
   // Busy sessions rewrite their status every second; redraw on a real change, or to age the "5m ago" labels.
   const json = JSON.stringify([e.data.groups, e.data.claudeExt]);
   if (json !== lastJson || Date.now() - lastRender > 25_000) {
